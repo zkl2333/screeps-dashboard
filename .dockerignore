@@ -1,0 +1,8 @@
+node_modules
+.git
+.screeps.yml
+data
+coverage
+artifacts
+dist
+*.log

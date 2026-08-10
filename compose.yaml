@@ -1,0 +1,21 @@
+services:
+  dashboard:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    environment:
+      SCREEPS_SERVER: main
+      SCREEPS_PROFILE: default
+      SCREEPS_SHARD: shard2
+    volumes:
+      - ./.screeps.yml:/run/secrets/screeps.yml:ro
+      - dashboard-data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  dashboard-data:

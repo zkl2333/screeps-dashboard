@@ -1,0 +1,10 @@
+servers:
+  main:
+    host: screeps.com
+    protocol: https
+    port: 443
+    path: /
+    token: test-secret
+configs:
+  default:
+    defaultShard: shard2

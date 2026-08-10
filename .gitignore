@@ -1,0 +1,8 @@
+node_modules/
+.env
+.screeps.yml
+data/
+coverage/
+artifacts/
+dist/
+.DS_Store
