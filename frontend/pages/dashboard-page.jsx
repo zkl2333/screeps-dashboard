@@ -1,22 +1,21 @@
-import {useEffect, useState} from 'react';
-import {AlertCircle} from 'lucide-react';
-import {AppSidebar} from '../components/app-sidebar.jsx';
-import {Header} from '../components/header.jsx';
-import {HeartbeatBar} from '../components/heartbeat-bar.jsx';
-import {OverviewCards} from '../components/overview-cards.jsx';
-import {CpuChart} from '../components/cpu-chart.jsx';
-import {RoomsPanel} from '../components/rooms-panel.jsx';
-import {RoomDetail} from '../components/room-detail.jsx';
-import {AlertsPanel} from '../components/alerts-panel.jsx';
-import {ConsolePanel} from '../components/console-panel.jsx';
-import {SystemPanel} from '../components/system-panel.jsx';
+import {useCallback, useEffect, useMemo, useState} from 'react';
+import {AppSidebar, NAV_ITEMS} from '../components/app-sidebar.jsx';
+import {Topbar} from '../components/topbar.jsx';
+import {OverviewView} from '../components/overview-view.jsx';
+import {AlertsView} from '../components/alerts-view.jsx';
+import {StrategyView} from '../components/strategy-view.jsx';
+import {ConsoleView} from '../components/console-view.jsx';
+import {TrendsView} from '../components/trends-view.jsx';
+import {RoomDetailDrawer} from '../components/room-detail-drawer.jsx';
+import {CommandPalette} from '../components/command-palette.jsx';
 import {useDashboard} from '../hooks/use-dashboard.js';
-import {useAlerts, useHeartbeats} from '../hooks/use-hub.js';
+import {useAlerts, useConsoleLogs, useHeartbeats, useHubStream, useSystemStatus} from '../hooks/use-hub.js';
+import {getActiveShards} from '../lib/selectors.js';
 
 function readInitialRoute() {
   const params = new URLSearchParams(window.location.search);
   const view = params.get('view');
-  const validView = ['overview', 'alerts', 'console', 'system'].includes(view) ? view : 'overview';
+  const validView = NAV_ITEMS.some(n => n.id === view) ? view : 'overview';
   const shard = params.get('shard') || 'all';
   const room = params.get('room') || '';
   const level = params.get('level') || 'all';
@@ -26,107 +25,216 @@ function readInitialRoute() {
 export function DashboardPage() {
   const initial = readInitialRoute();
   const [activeView, setActiveView] = useState(initial.validView);
-  const {overview, config, loading, error, refresh} = useDashboard();
-  const [selection, setSelection] = useState(null);
-  const [roomName, setRoomName] = useState('');
-  const [shard, setShard] = useState('shard0');
+  const [selectedShard, setSelectedShard] = useState(initial.shard);
+  const [theme, setTheme] = useState('dark');
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [drawerSelection, setDrawerSelection] = useState(
+    initial.room && /^[EW]\d+[NS]\d+$/.test(initial.room)
+      ? {name: initial.room, shard: initial.shard !== 'all' ? initial.shard : undefined}
+      : null,
+  );
+
   const [alertFilters, setAlertFilters] = useState({
     shard: initial.shard,
     level: initial.level,
+    source: 'all',
     acked: 'all',
     room: initial.room,
     q: '',
-    limit: 100,
+    limit: 150,
   });
 
-  const shards = overview?.shards || [config?.defaultShard || 'shard0'];
+  const [consoleShard, setConsoleShard] = useState('all');
+  const [consoleErrorsOnly, setConsoleErrorsOnly] = useState(false);
+  const [consoleQuery, setConsoleQuery] = useState('');
+  const [consolePaused, setConsolePaused] = useState(false);
+
+  const {overview, config, loading, error, lastFetchedAt, refresh} = useDashboard();
   const heartbeats = useHeartbeats();
   const alertsState = useAlerts(alertFilters);
+  const consoleLogsState = useConsoleLogs({
+    shard: consoleShard,
+    isErrorOnly: consoleErrorsOnly,
+    query: consoleQuery,
+  });
+  const systemStatus = useSystemStatus();
 
+  const shards = useMemo(
+    () => getActiveShards(overview, heartbeats.shards),
+    [overview, heartbeats.shards],
+  );
+
+  // Sync theme attribute on <html>
   useEffect(() => {
-    if (overview?.defaultShard) setShard(overview.defaultShard);
-  }, [overview?.defaultShard]);
+    const html = document.documentElement;
+    html.dataset.theme = theme;
+    html.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
 
-  function search(event) {
-    event.preventDefault();
-    if (/^[EW]\d+[NS]\d+$/.test(roomName)) {
-      setSelection({name: roomName, shard});
+  // Global SSE stream for live alerts and console logs
+  const handleStreamAlert = useCallback(event => {
+    alertsState.pushLiveAlert(event);
+  }, [alertsState.pushLiveAlert]);
+
+  const handleStreamLog = useCallback(entry => {
+    if (!consolePaused) {
+      consoleLogsState.appendLiveLog(entry);
     }
-  }
+  }, [consolePaused, consoleLogsState.appendLiveLog]);
+
+  const {sseConnected} = useHubStream({
+    onAlert: handleStreamAlert,
+    onLog: handleStreamLog,
+  });
+
+  // Global keyboard shortcuts: Cmd/Ctrl+K and 1-5 view switching
+  useEffect(() => {
+    function handleKeyDown(e) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen(prev => !prev);
+        return;
+      }
+      const tag = document.activeElement?.tagName;
+      const editable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable;
+      if (editable || cmdOpen) return;
+
+      if (['1', '2', '3', '4', '5'].includes(e.key)) {
+        const target = NAV_ITEMS[Number(e.key) - 1];
+        if (target) {
+          e.preventDefault();
+          setActiveView(target.id);
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [cmdOpen]);
+
+  const handleOpenRoom = useCallback((name, shard) => {
+    setDrawerSelection({
+      name,
+      shard: shard || (selectedShard !== 'all' ? selectedShard : config?.defaultShard),
+    });
+  }, [selectedShard, config?.defaultShard]);
+
+  const handleRefreshAll = useCallback(() => {
+    void refresh();
+    void heartbeats.refresh();
+    void alertsState.refresh();
+    void systemStatus.refresh();
+  }, [refresh, heartbeats.refresh, alertsState.refresh, systemStatus.refresh]);
 
   return (
-    <div className="flex min-h-screen bg-muted/25">
+    <div className="flex min-h-screen bg-background text-foreground">
       <AppSidebar
         activeView={activeView}
         onSelectView={setActiveView}
+        unackedTotal={alertsState.summary?.unackedTotal || 0}
         unackedCritical={alertsState.summary?.unackedByLevel?.critical || 0}
-        unackedWarning={alertsState.summary?.unackedByLevel?.warning || 0}
+        heartbeats={heartbeats.shards}
+        wsStatus={heartbeats.ws}
+        storageStats={systemStatus.status?.storage}
       />
 
-      <div className="min-w-0 flex-1">
-        <Header
-          activeView={activeView}
-          onSelectView={setActiveView}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Topbar
+          shards={shards}
+          selectedShard={selectedShard}
+          onSelectShard={setSelectedShard}
+          heartbeats={heartbeats.shards}
+          sseConnected={sseConnected}
+          wsStatus={heartbeats.ws}
           loading={loading}
           error={error}
-          onRefresh={refresh}
-          roomName={roomName}
-          setRoomName={setRoomName}
-          shard={shard}
-          setShard={setShard}
-          shards={shards}
-          onSearch={search}
+          lastUpdatedAt={lastFetchedAt || overview?.collectedAt}
+          onRefresh={handleRefreshAll}
+          onOpenCommandPalette={() => setCmdOpen(true)}
+          theme={theme}
+          onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
         />
 
-        <main className="space-y-6 p-4 md:p-6">
+        <main className="flex-1 px-4 py-4 pb-20 md:px-6 md:pb-8">
           {activeView === 'overview' && (
-            <>
-              <div>
-                <h2 className="text-2xl font-semibold tracking-tight">总览</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {overview
-                    ? `${overview.account.username} · Tick ${overview.gameTime.toLocaleString('zh-CN')}`
-                    : '正在加载 Screeps API 数据'}
-                </p>
-              </div>
-
-              {error && (
-                <div className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-                  <AlertCircle className="size-4" />
-                  {error}
-                </div>
-              )}
-
-              <HeartbeatBar
-                shards={heartbeats.shards}
-                ws={heartbeats.ws}
-                summary={alertsState.summary}
-                onOpenAlerts={() => setActiveView('alerts')}
-                onAckAlert={id => alertsState.ackAlert(id)}
-              />
-
-              <OverviewCards overview={overview} />
-              <CpuChart shards={overview?.shards || []} />
-              <RoomsPanel overview={overview} onSelect={(name, nextShard) => setSelection({name, shard: nextShard})} />
-            </>
+            <OverviewView
+              overview={overview}
+              heartbeats={heartbeats.shards}
+              alertsSummary={alertsState.summary}
+              selectedShard={selectedShard}
+              onSelectShard={setSelectedShard}
+              onSelectRoom={handleOpenRoom}
+              onOpenAlerts={() => setActiveView('alerts')}
+              error={error}
+            />
           )}
 
           {activeView === 'alerts' && (
-            <AlertsPanel
+            <AlertsView
               shards={shards}
               alertsState={alertsState}
               filters={alertFilters}
               setFilters={setAlertFilters}
-              onSelectRoom={(name, nextShard) => setSelection({name, shard: nextShard})}
+              onSelectRoom={handleOpenRoom}
             />
           )}
 
-          {activeView === 'console' && <ConsolePanel shards={shards} />}
-          {activeView === 'system' && <SystemPanel />}
+          {activeView === 'strategy' && (
+            <StrategyView
+              overview={overview}
+              heartbeats={heartbeats.shards}
+              alerts={alertsState.items}
+              selectedShard={selectedShard}
+              onSelectRoom={handleOpenRoom}
+            />
+          )}
+
+          {activeView === 'console' && (
+            <ConsoleView
+              shards={shards}
+              logsState={consoleLogsState}
+              sseConnected={sseConnected}
+              shardFilter={consoleShard}
+              setShardFilter={setConsoleShard}
+              isErrorOnly={consoleErrorsOnly}
+              setIsErrorOnly={setConsoleErrorsOnly}
+              query={consoleQuery}
+              setQuery={setConsoleQuery}
+              paused={consolePaused}
+              setPaused={setConsolePaused}
+            />
+          )}
+
+          {activeView === 'trends' && (
+            <TrendsView
+              shards={shards}
+              rooms={overview?.rooms || []}
+              selectedShard={selectedShard}
+            />
+          )}
         </main>
       </div>
 
-      <RoomDetail selection={selection} onOpenChange={open => !open && setSelection(null)} />
+      <RoomDetailDrawer
+        selection={drawerSelection}
+        onClose={() => setDrawerSelection(null)}
+        onAckAlert={() => alertsState.refresh()}
+      />
+
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        rooms={overview?.rooms || []}
+        shards={shards}
+        onSelectRoom={handleOpenRoom}
+        onSelectView={setActiveView}
+        onSelectShard={setSelectedShard}
+        onRefresh={handleRefreshAll}
+        onShowUnackedAlerts={() => {
+          setAlertFilters(prev => ({...prev, acked: 'unacked'}));
+          setActiveView('alerts');
+        }}
+        onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
+      />
     </div>
   );
 }
