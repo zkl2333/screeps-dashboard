@@ -1,19 +1,20 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
-  AlertTriangle,
-  Compass,
-  Crosshair,
-  ExternalLink,
-  Layers,
-  Maximize2,
-  RefreshCw,
-  Search,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react';
-import {Badge} from './ui/badge.jsx';
-import {Button} from './ui/button.jsx';
-import {Input} from './ui/input.jsx';
+  ArrowPathIcon,
+  ArrowTopRightOnSquareIcon,
+  ArrowsPointingOutIcon,
+  ExclamationTriangleIcon,
+  MagnifyingGlassIcon,
+  MagnifyingGlassMinusIcon,
+  MagnifyingGlassPlusIcon,
+  MapIcon,
+  Square3Stack3DIcon,
+  ViewfinderCircleIcon,
+} from '@heroicons/react/16/solid';
+import {Badge} from './catalyst/badge.jsx';
+import {Button} from './catalyst/button.jsx';
+import {Checkbox} from './catalyst/checkbox.jsx';
+import {Input, InputGroup} from './catalyst/input.jsx';
 import {api} from '../lib/api.js';
 import {
   computeRoomBounds,
@@ -862,11 +863,11 @@ export function EmpireMapView({
   const summary = snapshot?.summary || {};
 
   return (
-    <div className="flex h-full min-h-[620px] flex-col gap-2.5 md:min-h-0" data-view="empire-map">
+    <div className="flex h-full min-h-[620px] flex-col gap-3 lg:min-h-0" data-view="empire-map">
       {/* Top Control Bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-3 py-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center rounded-lg border bg-background p-0.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-950/[0.02] px-3 py-2 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="inline-flex items-center rounded-lg bg-zinc-950/5 p-0.5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/5 dark:ring-white/10">
             {shardOptions.map(s => (
               <button
                 key={s}
@@ -876,8 +877,8 @@ export function EmpireMapView({
                 className={cn(
                   'rounded-md px-2 py-1 font-mono text-xs font-medium transition-colors',
                   activeShard === s
-                    ? 'bg-sky-500/15 text-sky-400'
-                    : 'text-muted-foreground hover:text-foreground',
+                    ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-800 dark:text-white'
+                    : 'text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white',
                 )}
               >
                 {s}
@@ -887,54 +888,55 @@ export function EmpireMapView({
 
           <Button
             type="button"
-            size="sm"
-            variant="outline"
+            outline
             disabled={loading}
             data-empire-refresh="true"
             onClick={() => loadSnapshot(activeShard, true)}
           >
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-            刷新快照
+            <ArrowPathIcon data-slot="icon" className={cn(loading && 'animate-spin')} />
+            <span>刷新快照</span>
           </Button>
 
           {refreshNote && (
-            <span className="text-[11px] text-muted-foreground">{refreshNote}</span>
+            <span className="hidden text-xs text-zinc-500 2xl:inline dark:text-zinc-400">{refreshNote}</span>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <form onSubmit={handleSearchSubmit} className="relative w-36 sm:w-44">
-            <Search className="absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
-            <Input
-              value={searchText}
-              onChange={e => setSearchText(e.target.value)}
-              placeholder="定位房间如 E43N29…"
-              className="h-7.5 pl-8 font-mono text-xs"
-            />
+          <form onSubmit={handleSearchSubmit} className="w-36 sm:w-40">
+            <InputGroup>
+              <MagnifyingGlassIcon data-slot="icon" />
+              <Input
+                value={searchText}
+                onChange={e => setSearchText(e.target.value)}
+                placeholder="定位房间如 E43N29…"
+                className="font-mono"
+              />
+            </InputGroup>
           </form>
 
-          <Button type="button" size="sm" variant="outline" onClick={() => fitToOwnedCluster()} title="居中己方主房">
-            <Crosshair className="size-3.5" />
+          <Button type="button" outline onClick={() => fitToOwnedCluster()} title="居中己方主房">
+            <ViewfinderCircleIcon data-slot="icon" />
             <span className="hidden sm:inline">居中主房</span>
           </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => fitToAllRooms()} title="适应全图">
-            <Maximize2 className="size-3.5" />
+          <Button type="button" outline onClick={() => fitToAllRooms()} title="适应全图">
+            <ArrowsPointingOutIcon data-slot="icon" />
             <span className="hidden sm:inline">适应全图</span>
           </Button>
 
-          <div className="inline-flex items-center rounded-lg border bg-background p-0.5">
+          <div className="inline-flex items-center rounded-lg bg-zinc-950/5 p-0.5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/5 dark:ring-white/10">
             <button
               type="button"
               data-empire-zoom="out"
               onClick={() => zoomAt(0.8)}
-              className="rounded px-1.5 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
+              className="rounded px-2 py-1 text-xs text-zinc-500 hover:bg-white hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
               title="缩小"
             >
-              <ZoomOut className="size-3.5" />
+              <MagnifyingGlassMinusIcon className="size-3.5" />
             </button>
             <span
               data-empire-zoom-label="true"
-              className="min-w-12 px-1.5 text-center font-mono text-[11px] text-foreground"
+              className="min-w-12 px-1.5 text-center font-mono text-[11px] text-zinc-950 tabular-nums dark:text-white"
             >
               {zoomPercent}%
             </span>
@@ -942,10 +944,10 @@ export function EmpireMapView({
               type="button"
               data-empire-zoom="in"
               onClick={() => zoomAt(1.25)}
-              className="rounded px-1.5 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
+              className="rounded px-2 py-1 text-xs text-zinc-500 hover:bg-white hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
               title="放大"
             >
-              <ZoomIn className="size-3.5" />
+              <MagnifyingGlassPlusIcon className="size-3.5" />
             </button>
           </div>
         </div>
@@ -953,47 +955,47 @@ export function EmpireMapView({
 
       {/* KPI Strip */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
-        <span className="rounded-lg border bg-card px-2.5 py-1">
-          <span className="text-muted-foreground">已知房 </span>
-          <strong className="font-mono text-foreground">{summary.knownRooms ?? 0}</strong>
+        <span className="rounded-lg bg-zinc-950/[0.02] px-2.5 py-1 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+          <span className="text-zinc-500 dark:text-zinc-400">已知房 </span>
+          <strong className="font-mono text-zinc-950 tabular-nums dark:text-white">{summary.knownRooms ?? 0}</strong>
         </span>
-        <span className="rounded-lg border bg-card px-2.5 py-1">
-          <span className="text-muted-foreground">己方主房 </span>
-          <strong className="font-mono text-emerald-400">{summary.ownedRooms ?? 0}</strong>
+        <span className="rounded-lg bg-zinc-950/[0.02] px-2.5 py-1 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+          <span className="text-zinc-500 dark:text-zinc-400">己方主房 </span>
+          <strong className="font-mono text-emerald-600 tabular-nums dark:text-emerald-400">{summary.ownedRooms ?? 0}</strong>
         </span>
-        <span className="rounded-lg border bg-card px-2.5 py-1">
-          <span className="text-muted-foreground">活跃外矿 </span>
-          <strong className="font-mono text-sky-400">{summary.activeRemotes ?? 0}</strong>
+        <span className="rounded-lg bg-zinc-950/[0.02] px-2.5 py-1 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+          <span className="text-zinc-500 dark:text-zinc-400">活跃外矿 </span>
+          <strong className="font-mono text-sky-600 tabular-nums dark:text-sky-400">{summary.activeRemotes ?? 0}</strong>
         </span>
-        <span className="rounded-lg border bg-card px-2.5 py-1">
-          <span className="text-muted-foreground">战情告警 </span>
-          <strong className={cn('font-mono', (summary.attackedRooms ?? 0) > 0 ? 'text-rose-400' : 'text-foreground')}>
+        <span className="rounded-lg bg-zinc-950/[0.02] px-2.5 py-1 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+          <span className="text-zinc-500 dark:text-zinc-400">战情告警 </span>
+          <strong className={cn('font-mono tabular-nums', (summary.attackedRooms ?? 0) > 0 ? 'text-rose-500 dark:text-rose-400' : 'text-zinc-950 dark:text-white')}>
             {summary.attackedRooms ?? 0}
           </strong>
         </span>
-        <span className="rounded-lg border bg-card px-2.5 py-1">
-          <span className="text-muted-foreground">扩房候选 </span>
-          <strong className="font-mono text-emerald-300">{expandCandidates.length}</strong>
+        <span className="rounded-lg bg-zinc-950/[0.02] px-2.5 py-1 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+          <span className="text-zinc-500 dark:text-zinc-400">扩房候选 </span>
+          <strong className="font-mono text-emerald-600 tabular-nums dark:text-emerald-300">{expandCandidates.length}</strong>
         </span>
         {snapshot?.meta?.gameTime != null && (
-          <span className="ml-auto font-mono text-[11px] text-muted-foreground">
+          <span className="ml-auto font-mono text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
             {activeShard} · tick #{snapshot.meta.gameTime.toLocaleString('zh-CN')}
           </span>
         )}
       </div>
 
       {error && (
-        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/12 px-3 py-2 text-xs text-rose-300">
-          <AlertTriangle className="size-4 shrink-0" />
+        <div className="flex shrink-0 items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-600 ring-1 ring-rose-500/25 dark:text-rose-300">
+          <ExclamationTriangleIcon className="size-4 shrink-0" />
           <span>大地图快照加载失败：{error}</span>
         </div>
       )}
 
-      {/* Main Split: Interactive Canvas + Compact Tool Sidebar */}
-      <div className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[minmax(0,1fr)_340px]">
+      {/* Main Split: Interactive Canvas + Compact Tool Panel */}
+      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div
           ref={viewportRef}
-          className="relative min-h-[380px] overflow-hidden rounded-xl border bg-[#080b11] lg:min-h-0"
+          className="relative min-h-[380px] overflow-hidden rounded-lg bg-[#080b11] ring-1 ring-inset ring-zinc-950/15 lg:min-h-0 dark:ring-white/10"
         >
           <canvas
             ref={canvasRef}
@@ -1050,14 +1052,14 @@ export function EmpireMapView({
 
           {hoveredObj && (
             <div
-              className="pointer-events-none absolute z-10 max-w-56 rounded-lg border border-border-strong bg-popover/95 px-2.5 py-2 text-[11px] shadow-lg backdrop-blur"
+              className="pointer-events-none absolute z-10 max-w-56 rounded-lg bg-zinc-900/95 px-2.5 py-2 text-[11px] text-zinc-200 shadow-lg ring-1 ring-white/15 backdrop-blur"
               style={{left: Math.min(hoverPos.x, 420), top: Math.min(hoverPos.y, 420)}}
             >
-              <div className="flex items-center justify-between gap-2 font-mono font-bold text-foreground">
+              <div className="flex items-center justify-between gap-2 font-mono font-semibold text-white">
                 <span>{hoveredObj.roomName}</span>
                 <span className="text-sky-400">{(ROLE_META[hoveredObj.role] || ROLE_META.neutral).label}</span>
               </div>
-              <div className="mt-1 space-y-0.5 text-muted-foreground">
+              <div className="mt-1 space-y-0.5 text-zinc-400">
                 {hoveredObj.owner && <div>房主：{hoveredObj.owner} (RCL {hoveredObj.rcl})</div>}
                 {hoveredObj.mineral && <div>矿物：{hoveredObj.mineral.label} ({hoveredObj.mineral.type})</div>}
                 {hoveredObj.remoteNetValue != null && <div>外矿净值：{hoveredObj.remoteNetValue.toFixed(1)}/t</div>}
@@ -1067,22 +1069,25 @@ export function EmpireMapView({
             </div>
           )}
 
-          <div className="pointer-events-none absolute bottom-2 left-12 rounded-md border border-white/10 bg-slate-950/80 px-2 py-0.5 text-[10px] text-muted-foreground">
+          <div className="pointer-events-none absolute bottom-2 left-12 rounded-md bg-zinc-950/85 px-2 py-0.5 text-[10px] text-zinc-400 ring-1 ring-white/10">
             拖拽平移 · 滚轮缩放 · 点击房间选中
           </div>
         </div>
 
         {/* Compact Right Tool & Detail Panel */}
-        <aside className="flex min-h-0 flex-col gap-2.5 overflow-y-auto pr-0.5">
+        <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto pr-0.5">
           {/* Selected Room Detail */}
-          <div className="rounded-xl border bg-card p-3 text-xs" data-empire-room-detail={selectedRoom || ''}>
-            <div className="mb-2 flex items-center justify-between gap-2">
+          <div
+            className="rounded-lg bg-zinc-950/[0.02] p-3.5 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10"
+            data-empire-room-detail={selectedRoom || ''}
+          >
+            <div className="mb-2.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <span className="font-mono text-sm font-bold text-foreground">
+                <span className="font-mono text-sm font-semibold text-zinc-950 dark:text-white">
                   {selectedRoom || '未选中房间'}
                 </span>
                 {selectedRoomObj && (
-                  <Badge variant={selectedRoomObj.role === 'owned' ? 'success' : selectedRoomObj.role === 'hostile' ? 'destructive' : 'secondary'}>
+                  <Badge color={selectedRoomObj.role === 'owned' ? 'emerald' : selectedRoomObj.role === 'hostile' ? 'rose' : 'zinc'}>
                     {(ROLE_META[selectedRoomObj.role] || ROLE_META.neutral).label}
                   </Badge>
                 )}
@@ -1091,7 +1096,7 @@ export function EmpireMapView({
                 <button
                   type="button"
                   onClick={() => ensureRoomDetail(selectedRoom, true)}
-                  className="text-[11px] text-sky-400 hover:underline"
+                  className="text-[11px] font-medium text-sky-600 hover:underline dark:text-sky-400"
                 >
                   {detailLoading ? '读取中…' : '重刷详情'}
                 </button>
@@ -1099,54 +1104,58 @@ export function EmpireMapView({
             </div>
 
             {selectedRoomObj ? (
-              <div className="space-y-2.5">
-                <div className="flex gap-2.5">
+              <div className="space-y-3">
+                <div className="flex gap-3">
                   <canvas
                     ref={previewCanvasRef}
                     width={150}
                     height={150}
-                    className="size-[92px] shrink-0 rounded-lg border border-border bg-[#090d14]"
+                    className="size-[92px] shrink-0 rounded-lg bg-[#090d14] ring-1 ring-zinc-950/10 dark:ring-white/10"
                   />
                   <div className="min-w-0 flex-1 space-y-1 text-[11px]">
                     <div className="flex justify-between gap-1">
-                      <span className="text-muted-foreground">房主</span>
-                      <span className="truncate font-mono text-foreground">{selectedRoomObj.owner || selectedRoomObj.reservedBy || '无主'}</span>
+                      <span className="text-zinc-500 dark:text-zinc-400">房主</span>
+                      <span className="truncate font-mono text-zinc-950 dark:text-white">{selectedRoomObj.owner || selectedRoomObj.reservedBy || '无主'}</span>
                     </div>
                     <div className="flex justify-between gap-1">
-                      <span className="text-muted-foreground">RCL / 类型</span>
-                      <span className="font-mono text-foreground">
+                      <span className="text-zinc-500 dark:text-zinc-400">RCL / 类型</span>
+                      <span className="font-mono text-zinc-950 tabular-nums dark:text-white">
                         {selectedRoomObj.rcl > 0 ? `RCL ${selectedRoomObj.rcl}` : (KIND_LABELS[selectedRoomObj.kind] || selectedRoomObj.kind)}
                       </span>
                     </div>
                     <div className="flex justify-between gap-1">
-                      <span className="text-muted-foreground">矿物 / 状态</span>
-                      <span className="font-mono text-foreground">
+                      <span className="text-zinc-500 dark:text-zinc-400">矿物 / 状态</span>
+                      <span className="font-mono text-zinc-950 dark:text-white">
                         {selectedRoomObj.mineral ? `${selectedRoomObj.mineral.type}` : '—'} · {STATUS_LABELS[selectedRoomObj.mapStatus] || selectedRoomObj.mapStatus}
                       </span>
                     </div>
                     {selectedRoomObj.expansionScore > 0 && (
                       <div className="flex justify-between gap-1">
-                        <span className="text-muted-foreground">扩房评分</span>
-                        <span className="font-mono font-semibold text-emerald-400">{selectedRoomObj.expansionScore.toFixed(2)}</span>
+                        <span className="text-zinc-500 dark:text-zinc-400">扩房评分</span>
+                        <span className="font-mono font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
+                          {selectedRoomObj.expansionScore.toFixed(2)}
+                        </span>
                       </div>
                     )}
                     {selectedRoomObj.remoteNetValue != null && (
                       <div className="flex justify-between gap-1">
-                        <span className="text-muted-foreground">外矿净收益</span>
-                        <span className="font-mono text-sky-400">{selectedRoomObj.remoteNetValue.toFixed(2)}/t</span>
+                        <span className="text-zinc-500 dark:text-zinc-400">外矿净收益</span>
+                        <span className="font-mono text-sky-600 tabular-nums dark:text-sky-400">
+                          {selectedRoomObj.remoteNetValue.toFixed(2)}/t
+                        </span>
                       </div>
                     )}
                   </div>
                 </div>
 
                 {detailError && (
-                  <div className="rounded bg-rose-500/10 px-2 py-1 text-[11px] text-rose-300">
+                  <div className="rounded bg-rose-500/10 px-2 py-1 text-[11px] text-rose-600 dark:text-rose-300">
                     详情加载异常：{detailError}
                   </div>
                 )}
 
                 {selectedDetail?.stats && (
-                  <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-secondary/40 p-2 font-mono text-[10px]">
+                  <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-zinc-950/[0.03] p-2 font-mono text-[10px] text-zinc-700 tabular-nums ring-1 ring-zinc-950/5 dark:bg-white/[0.03] dark:text-zinc-300 dark:ring-white/10">
                     <div>母巢 {selectedDetail.stats.spawns ?? 0}</div>
                     <div>塔 {selectedDetail.stats.towers ?? 0}</div>
                     <div>能量源 {selectedDetail.stats.sources ?? 0}</div>
@@ -1156,71 +1165,67 @@ export function EmpireMapView({
                   </div>
                 )}
 
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {onOpenPlanSim && (
                     <Button
                       type="button"
-                      size="sm"
-                      variant="default"
                       className="flex-1"
                       data-empire-sim-room={selectedRoomObj.roomName}
                       onClick={() => onOpenPlanSim(selectedRoomObj.roomName, activeShard)}
                     >
-                      <Compass className="size-3.5" />
-                      在规划器中模拟此房
+                      <MapIcon data-slot="icon" />
+                      <span>在规划器中模拟此房</span>
                     </Button>
                   )}
                   {selectedRoomObj.role === 'owned' && onOpenRoom && (
                     <Button
                       type="button"
-                      size="sm"
-                      variant="outline"
+                      outline
                       data-empire-drawer-room={selectedRoomObj.roomName}
                       onClick={() => onOpenRoom(selectedRoomObj.roomName, activeShard)}
                     >
-                      <ExternalLink className="size-3.5" />
-                      详情抽屉
+                      <ArrowTopRightOnSquareIcon data-slot="icon" />
+                      <span>详情抽屉</span>
                     </Button>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="py-4 text-center text-muted-foreground">
+              <div className="py-4 text-center text-zinc-500 dark:text-zinc-400">
                 点击左侧大地图任意房间查看详情
               </div>
             )}
           </div>
 
           {/* Layer Toggles & Legend */}
-          <div className="rounded-xl border bg-card p-3 text-xs">
-            <div className="mb-2 flex items-center gap-1.5 font-semibold text-foreground">
-              <Layers className="size-3.5 text-sky-400" />
-              图层开关与图例
+          <div className="rounded-lg bg-zinc-950/[0.02] p-3.5 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+            <div className="mb-2.5 flex items-center gap-1.5 font-semibold text-zinc-950 dark:text-white">
+              <Square3Stack3DIcon className="size-4 text-zinc-500 dark:text-zinc-400" />
+              <span>图层开关与图例</span>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               {LAYER_CONFIG.map(layer => (
-                <label
+                <div
                   key={layer.id}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-md border bg-secondary/40 px-2 py-1 text-[11px] transition-colors hover:bg-secondary"
+                  className="flex items-center gap-2 rounded-md bg-zinc-950/[0.02] px-2 py-1.5 text-[11px] ring-1 ring-inset ring-zinc-950/5 dark:bg-white/[0.02] dark:ring-white/10"
                 >
-                  <input
-                    type="checkbox"
+                  <Checkbox
+                    color="sky"
                     data-empire-layer={layer.id}
                     checked={Boolean(layers[layer.id])}
-                    onChange={e => setLayers(prev => ({...prev, [layer.id]: e.target.checked}))}
-                    className="accent-sky-400"
+                    onChange={checked => setLayers(prev => ({...prev, [layer.id]: checked}))}
                   />
                   <span className="size-2 shrink-0 rounded-xs" style={{backgroundColor: layer.color}} />
-                  <span className="truncate">{layer.label}</span>
-                </label>
+                  <span className="truncate text-zinc-700 dark:text-zinc-300">{layer.label}</span>
+                </div>
               ))}
             </div>
           </div>
 
           {/* Quick Jump Lists */}
-          <div className="rounded-xl border bg-card p-3 text-xs">
-            <div className="mb-2 flex items-center justify-between gap-1">
-              <div className="inline-flex rounded-lg border bg-background p-0.5 text-[11px]">
+          <div className="rounded-lg bg-zinc-950/[0.02] p-3.5 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+            <div className="mb-2.5 flex items-center justify-between gap-1">
+              <div className="inline-flex rounded-lg bg-zinc-950/5 p-0.5 text-[11px] ring-1 ring-inset ring-zinc-950/10 dark:bg-white/5 dark:ring-white/10">
                 {[
                   ['owned', `主房(${ownedRooms.length})`],
                   ['alerts', `战情(${alertRooms.length})`],
@@ -1232,7 +1237,9 @@ export function EmpireMapView({
                     onClick={() => setQuickTab(id)}
                     className={cn(
                       'rounded-md px-2 py-0.5 font-medium transition-colors',
-                      quickTab === id ? 'bg-sky-500/15 text-sky-400' : 'text-muted-foreground hover:text-foreground',
+                      quickTab === id
+                        ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-800 dark:text-white'
+                        : 'text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white',
                     )}
                   >
                     {label}
@@ -1249,16 +1256,18 @@ export function EmpireMapView({
                     type="button"
                     onClick={() => focusRoom(r.roomName)}
                     className={cn(
-                      'flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-left transition-colors',
-                      selectedRoom === r.roomName ? 'border-emerald-500/50 bg-emerald-500/10' : 'bg-secondary/40 hover:bg-secondary',
+                      'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left ring-1 ring-inset transition-colors',
+                      selectedRoom === r.roomName
+                        ? 'bg-emerald-500/10 ring-emerald-500/40'
+                        : 'bg-zinc-950/[0.02] ring-zinc-950/5 hover:bg-zinc-950/[0.04] dark:bg-white/[0.02] dark:ring-white/10 dark:hover:bg-white/[0.05]',
                     )}
                   >
-                    <span className="font-mono font-semibold text-foreground">{r.roomName}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">
+                    <span className="font-mono font-semibold text-zinc-950 dark:text-white">{r.roomName}</span>
+                    <span className="font-mono text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
                       RCL{r.rcl}{r.mineral ? ` · ${r.mineral.type}` : ''}
                     </span>
                   </button>
-                )) : <div className="py-3 text-center text-muted-foreground">暂无己方主房</div>
+                )) : <div className="py-3 text-center text-zinc-500 dark:text-zinc-400">暂无己方主房</div>
               )}
 
               {quickTab === 'alerts' && (
@@ -1268,16 +1277,18 @@ export function EmpireMapView({
                     type="button"
                     onClick={() => focusRoom(r.roomName)}
                     className={cn(
-                      'flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-left transition-colors',
-                      selectedRoom === r.roomName ? 'border-rose-500/50 bg-rose-500/10' : 'bg-secondary/40 hover:bg-secondary',
+                      'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left ring-1 ring-inset transition-colors',
+                      selectedRoom === r.roomName
+                        ? 'bg-rose-500/10 ring-rose-500/40'
+                        : 'bg-zinc-950/[0.02] ring-zinc-950/5 hover:bg-zinc-950/[0.04] dark:bg-white/[0.02] dark:ring-white/10 dark:hover:bg-white/[0.05]',
                     )}
                   >
-                    <span className="font-mono font-semibold text-rose-300">{r.roomName}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">
+                    <span className="font-mono font-semibold text-rose-600 dark:text-rose-300">{r.roomName}</span>
+                    <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
                       {r.hasInvaderCore ? '入侵核心' : r.enemySquads?.length ? `${r.enemySquads.length} 敌队` : '受袭'}
                     </span>
                   </button>
-                )) : <div className="py-3 text-center text-muted-foreground">当前无战情告警</div>
+                )) : <div className="py-3 text-center text-zinc-500 dark:text-zinc-400">当前无战情告警</div>
               )}
 
               {quickTab === 'expand' && (
@@ -1287,20 +1298,22 @@ export function EmpireMapView({
                     type="button"
                     onClick={() => focusRoom(item.roomName)}
                     className={cn(
-                      'flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-left transition-colors',
-                      selectedRoom === item.roomName ? 'border-emerald-500/50 bg-emerald-500/10' : 'bg-secondary/40 hover:bg-secondary',
+                      'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left ring-1 ring-inset transition-colors',
+                      selectedRoom === item.roomName
+                        ? 'bg-emerald-500/10 ring-emerald-500/40'
+                        : 'bg-zinc-950/[0.02] ring-zinc-950/5 hover:bg-zinc-950/[0.04] dark:bg-white/[0.02] dark:ring-white/10 dark:hover:bg-white/[0.05]',
                     )}
                   >
-                    <span className="font-mono font-semibold text-foreground">{item.roomName}</span>
-                    <span className="font-mono text-[11px] text-emerald-400">
+                    <span className="font-mono font-semibold text-zinc-950 dark:text-white">{item.roomName}</span>
+                    <span className="font-mono text-[11px] text-emerald-600 tabular-nums dark:text-emerald-400">
                       {item.score.toFixed(2)}{item.mineral ? ` · ${item.mineral}` : ''}
                     </span>
                   </button>
-                )) : <div className="py-3 text-center text-muted-foreground">暂无扩房候选</div>
+                )) : <div className="py-3 text-center text-zinc-500 dark:text-zinc-400">暂无扩房候选</div>
               )}
             </div>
           </div>
-        </aside>
+        </div>
       </div>
     </div>
   );

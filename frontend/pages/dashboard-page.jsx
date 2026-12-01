@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useMemo, useState} from 'react';
-import {AppSidebar, NAV_ITEMS} from '../components/app-sidebar.jsx';
-import {Topbar} from '../components/topbar.jsx';
+import {SidebarLayout} from '../components/catalyst/sidebar-layout.jsx';
+import {AppSidebar, MobileBottomNav, NAV_ITEMS} from '../components/app-sidebar.jsx';
+import {MobileNavbar, Topbar} from '../components/topbar.jsx';
 import {OverviewView} from '../components/overview-view.jsx';
 import {AlertsView} from '../components/alerts-view.jsx';
 import {StrategyView} from '../components/strategy-view.jsx';
@@ -13,7 +14,6 @@ import {CommandPalette} from '../components/command-palette.jsx';
 import {useDashboard} from '../hooks/use-dashboard.js';
 import {useAlerts, useConsoleLogs, useHeartbeats, useHubStream, useSystemStatus} from '../hooks/use-hub.js';
 import {getActiveShards} from '../lib/selectors.js';
-import {cn} from '../lib/utils.js';
 
 function readInitialRoute() {
   const params = new URLSearchParams(window.location.search);
@@ -74,14 +74,16 @@ export function DashboardPage() {
     [overview, heartbeats.shards],
   );
 
-  // Sync theme attribute on <html>
   useEffect(() => {
     const html = document.documentElement;
     html.dataset.theme = theme;
     html.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
-  // Global SSE stream for live alerts and console logs
+  useEffect(() => {
+    document.querySelector('[data-main-scroll="true"]')?.scrollTo(0, 0);
+  }, [activeView]);
+
   const handleStreamAlert = useCallback(event => {
     alertsState.pushLiveAlert(event);
   }, [alertsState.pushLiveAlert]);
@@ -97,7 +99,6 @@ export function DashboardPage() {
     onLog: handleStreamLog,
   });
 
-  // Global keyboard shortcuts: Cmd/Ctrl+K and 1-7 view switching
   useEffect(() => {
     function handleKeyDown(e) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -106,7 +107,11 @@ export function DashboardPage() {
         return;
       }
       const tag = document.activeElement?.tagName;
-      const editable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable;
+      const editable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        document.activeElement?.isContentEditable;
       if (editable || cmdOpen) return;
 
       if (['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
@@ -149,122 +154,132 @@ export function DashboardPage() {
     void systemStatus.refresh();
   }, [refresh, heartbeats.refresh, alertsState.refresh, systemStatus.refresh]);
 
-  const isFullCanvasView = activeView === 'empire-map';
+  const sidebarProps = {
+    activeView,
+    onSelectView: setActiveView,
+    unackedTotal: alertsState.summary?.unackedTotal || 0,
+    unackedCritical: alertsState.summary?.unackedByLevel?.critical || 0,
+    heartbeats: heartbeats.shards,
+    wsStatus: heartbeats.ws,
+    storageStats: systemStatus.status?.storage,
+  };
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground md:h-screen md:overflow-hidden">
-      <AppSidebar
-        activeView={activeView}
-        onSelectView={setActiveView}
-        unackedTotal={alertsState.summary?.unackedTotal || 0}
-        unackedCritical={alertsState.summary?.unackedByLevel?.critical || 0}
-        heartbeats={heartbeats.shards}
-        wsStatus={heartbeats.ws}
-        storageStats={systemStatus.status?.storage}
-      />
+    <>
+      <SidebarLayout
+        fullCanvas={activeView === 'empire-map'}
+        sidebar={<AppSidebar {...sidebarProps} />}
+        mobileSidebar={close => <AppSidebar {...sidebarProps} onNavigate={close} />}
+        navbar={
+          <MobileNavbar
+            loading={loading}
+            onRefresh={handleRefreshAll}
+            onOpenCommandPalette={() => setCmdOpen(true)}
+            theme={theme}
+            onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
+          />
+        }
+        topbar={
+          <Topbar
+            shards={shards}
+            selectedShard={selectedShard}
+            onSelectShard={setSelectedShard}
+            heartbeats={heartbeats.shards}
+            sseConnected={sseConnected}
+            wsStatus={heartbeats.ws}
+            loading={loading}
+            error={error}
+            lastUpdatedAt={lastFetchedAt || overview?.collectedAt}
+            onRefresh={handleRefreshAll}
+            onOpenCommandPalette={() => setCmdOpen(true)}
+            theme={theme}
+            onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
+          />
+        }
+        mobileBottomNav={
+          <MobileBottomNav
+            activeView={activeView}
+            onSelectView={setActiveView}
+            unackedTotal={alertsState.summary?.unackedTotal || 0}
+          />
+        }
+      >
+        {activeView === 'overview' && (
+          <OverviewView
+            overview={overview}
+            heartbeats={heartbeats.shards}
+            alertsSummary={alertsState.summary}
+            selectedShard={selectedShard}
+            onSelectShard={setSelectedShard}
+            onSelectRoom={handleOpenRoom}
+            onOpenAlerts={() => setActiveView('alerts')}
+            error={error}
+          />
+        )}
 
-      <div className="flex min-w-0 flex-1 flex-col md:h-screen md:overflow-hidden">
-        <Topbar
-          shards={shards}
-          selectedShard={selectedShard}
-          onSelectShard={setSelectedShard}
-          heartbeats={heartbeats.shards}
-          sseConnected={sseConnected}
-          wsStatus={heartbeats.ws}
-          loading={loading}
-          error={error}
-          lastUpdatedAt={lastFetchedAt || overview?.collectedAt}
-          onRefresh={handleRefreshAll}
-          onOpenCommandPalette={() => setCmdOpen(true)}
-          theme={theme}
-          onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
-        />
+        {activeView === 'alerts' && (
+          <AlertsView
+            shards={shards}
+            alertsState={alertsState}
+            filters={alertFilters}
+            setFilters={setAlertFilters}
+            onSelectRoom={handleOpenRoom}
+          />
+        )}
 
-        <main
-          className={cn(
-            'min-h-0 flex-1',
-            isFullCanvasView
-              ? 'flex flex-col overflow-hidden p-2.5 pb-16 md:p-3 md:pb-3'
-              : 'px-4 py-4 pb-20 md:overflow-y-auto md:px-6 md:pb-8',
-          )}
-        >
-          {activeView === 'overview' && (
-            <OverviewView
-              overview={overview}
-              heartbeats={heartbeats.shards}
-              alertsSummary={alertsState.summary}
-              selectedShard={selectedShard}
-              onSelectShard={setSelectedShard}
-              onSelectRoom={handleOpenRoom}
-              onOpenAlerts={() => setActiveView('alerts')}
-              error={error}
-            />
-          )}
+        {activeView === 'strategy' && (
+          <StrategyView
+            overview={overview}
+            heartbeats={heartbeats.shards}
+            alerts={alertsState.items}
+            selectedShard={selectedShard}
+            onSelectRoom={handleOpenRoom}
+          />
+        )}
 
-          {activeView === 'alerts' && (
-            <AlertsView
-              shards={shards}
-              alertsState={alertsState}
-              filters={alertFilters}
-              setFilters={setAlertFilters}
-              onSelectRoom={handleOpenRoom}
-            />
-          )}
+        {activeView === 'empire-map' && (
+          <EmpireMapView
+            initialShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
+            availableShards={shards}
+            onOpenPlanSim={handleOpenPlanSim}
+            onOpenRoom={handleOpenRoom}
+          />
+        )}
 
-          {activeView === 'strategy' && (
-            <StrategyView
-              overview={overview}
-              heartbeats={heartbeats.shards}
-              alerts={alertsState.items}
-              selectedShard={selectedShard}
-              onSelectRoom={handleOpenRoom}
-            />
-          )}
+        {activeView === 'plan-sim' && (
+          <PlanSimView
+            rooms={overview?.rooms || []}
+            shards={shards}
+            defaultShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
+            pendingTarget={pendingPlanTarget}
+            onClearPendingTarget={handleClearPendingPlanTarget}
+          />
+        )}
 
-          {activeView === 'empire-map' && (
-            <EmpireMapView
-              initialShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
-              availableShards={shards}
-              onOpenPlanSim={handleOpenPlanSim}
-              onOpenRoom={handleOpenRoom}
-            />
-          )}
+        {activeView === 'console' && (
+          <ConsoleView
+            shards={shards}
+            logsState={consoleLogsState}
+            sseConnected={sseConnected}
+            shardFilter={consoleShard}
+            setShardFilter={setConsoleShard}
+            isErrorOnly={consoleErrorsOnly}
+            setIsErrorOnly={setConsoleErrorsOnly}
+            query={consoleQuery}
+            setQuery={setConsoleQuery}
+            paused={consolePaused}
+            setPaused={setConsolePaused}
+          />
+        )}
 
-          {activeView === 'plan-sim' && (
-            <PlanSimView
-              rooms={overview?.rooms || []}
-              shards={shards}
-              defaultShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
-              pendingTarget={pendingPlanTarget}
-              onClearPendingTarget={handleClearPendingPlanTarget}
-            />
-          )}
-
-          {activeView === 'console' && (
-            <ConsoleView
-              shards={shards}
-              logsState={consoleLogsState}
-              sseConnected={sseConnected}
-              shardFilter={consoleShard}
-              setShardFilter={setConsoleShard}
-              isErrorOnly={consoleErrorsOnly}
-              setIsErrorOnly={setConsoleErrorsOnly}
-              query={consoleQuery}
-              setQuery={setConsoleQuery}
-              paused={consolePaused}
-              setPaused={setConsolePaused}
-            />
-          )}
-
-          {activeView === 'trends' && (
-            <TrendsView
-              shards={shards}
-              rooms={overview?.rooms || []}
-              selectedShard={selectedShard}
-            />
-          )}
-        </main>
-      </div>
+        {activeView === 'trends' && (
+          <TrendsView
+            shards={shards}
+            rooms={overview?.rooms || []}
+            selectedShard={selectedShard}
+          />
+        )}
+      </SidebarLayout>
 
       <RoomDetailDrawer
         selection={drawerSelection}
@@ -289,6 +304,6 @@ export function DashboardPage() {
         }}
         onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
       />
-    </div>
+    </>
   );
 }

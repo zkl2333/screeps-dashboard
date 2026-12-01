@@ -1,5 +1,13 @@
 import {useEffect, useMemo, useState} from 'react';
-import {Activity, BellRing, Cpu, Database, Radio, RefreshCw, ShieldCheck, Wifi} from 'lucide-react';
+import {
+  ArrowPathIcon,
+  BellAlertIcon,
+  ChartBarIcon,
+  CircleStackIcon,
+  CpuChipIcon,
+  ShieldCheckIcon,
+  WifiIcon,
+} from '@heroicons/react/16/solid';
 import {
   CartesianGrid,
   Legend,
@@ -10,10 +18,14 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import {Badge} from './ui/badge.jsx';
-import {Button} from './ui/button.jsx';
-import {Card, CardContent, CardDescription, CardHeader, CardTitle} from './ui/card.jsx';
-import {Progress} from './ui/progress.jsx';
+import {Badge} from './catalyst/badge.jsx';
+import {Button} from './catalyst/button.jsx';
+import {DescriptionDetails, DescriptionList, DescriptionTerm} from './catalyst/description-list.jsx';
+import {Divider} from './catalyst/divider.jsx';
+import {Heading, Subheading} from './catalyst/heading.jsx';
+import {Progress} from './catalyst/progress.jsx';
+import {Select} from './catalyst/select.jsx';
+import {Text} from './catalyst/text.jsx';
 import {useMetrics, useSystemStatus} from '../hooks/use-hub.js';
 import {api} from '../lib/api.js';
 import {
@@ -153,18 +165,18 @@ export function TrendsView({
     : 0;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {/* Header & Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-lg font-bold tracking-tight">趋势与系统诊断</h2>
-          <p className="text-xs text-muted-foreground">
+          <Heading>趋势与系统诊断</Heading>
+          <Text className="mt-1">
             SQLite 历史采样趋势与单容器运行诊断（WebSocket 链路、Memory 配额、SSE 与 Bark 通道）
-          </p>
+          </Text>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-border bg-popover p-0.5">
+          <div className="inline-flex rounded-lg bg-zinc-950/5 p-0.5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/5 dark:ring-white/10">
             {TIME_WINDOWS.map(win => (
               <button
                 key={win.id}
@@ -173,7 +185,9 @@ export function TrendsView({
                 onClick={() => setWindowId(win.id)}
                 className={cn(
                   'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                  windowId === win.id ? 'bg-sky-500/15 text-sky-400' : 'text-muted-foreground hover:text-foreground',
+                  windowId === win.id
+                    ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-800 dark:text-white'
+                    : 'text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white',
                 )}
               >
                 {win.label}
@@ -181,320 +195,308 @@ export function TrendsView({
             ))}
           </div>
 
-          <select
-            aria-label="趋势分片选择"
-            value={trendShard}
-            onChange={e => setTrendShard(e.target.value)}
-            className="h-8 rounded-md border bg-background px-2 text-xs"
-          >
-            <option value="all">全部镜面</option>
-            {shards.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
+          <div className="w-36">
+            <Select
+              aria-label="趋势分片选择"
+              value={trendShard}
+              onChange={e => setTrendShard(e.target.value)}
+            >
+              <option value="all">全部镜面</option>
+              {shards.map(s => <option key={s} value={s}>{s}</option>)}
+            </Select>
+          </div>
 
-          <select
-            aria-label="趋势房间选择"
-            value={effectiveRoom ? `${effectiveRoom.shard}:${effectiveRoom.name}` : ''}
-            onChange={e => setSelectedRoomKey(e.target.value)}
-            className="h-8 rounded-md border bg-background px-2 font-mono text-xs"
-          >
-            {!availableRooms.length && <option value="">暂无可选房间</option>}
-            {availableRooms.map(r => (
-              <option key={`${r.shard}:${r.name}`} value={`${r.shard}:${r.name}`}>
-                {r.shard} · {r.name}
-              </option>
-            ))}
-          </select>
+          <div className="w-44">
+            <Select
+              aria-label="趋势房间选择"
+              value={effectiveRoom ? `${effectiveRoom.shard}:${effectiveRoom.name}` : ''}
+              onChange={e => setSelectedRoomKey(e.target.value)}
+              className="font-mono"
+            >
+              {!availableRooms.length && <option value="">暂无可选房间</option>}
+              {availableRooms.map(r => (
+                <option key={`${r.shard}:${r.name}`} value={`${r.shard}:${r.name}`}>
+                  {r.shard} · {r.name}
+                </option>
+              ))}
+            </Select>
+          </div>
         </div>
       </div>
 
       {/* Charts */}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
+        <div className="rounded-lg bg-zinc-950/[0.02] p-5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <CardTitle className="flex items-center gap-2">
-                <Cpu className="size-4 text-sky-400" />
-                CPU 与 Bucket 历史趋势
-              </CardTitle>
-              <CardDescription>最近 {TIME_WINDOWS.find(w => w.id === windowId)?.label}（{trendShard === 'all' ? '全部镜面' : trendShard}）</CardDescription>
+              <Subheading className="flex items-center gap-2">
+                <CpuChipIcon className="size-4 text-sky-400" />
+                <span>CPU 与 Bucket 历史趋势</span>
+              </Subheading>
+              <Text className="mt-0.5 text-xs">
+                最近 {TIME_WINDOWS.find(w => w.id === windowId)?.label}（{trendShard === 'all' ? '全部镜面' : trendShard}）
+              </Text>
             </div>
-            <Badge variant="secondary">{cpuSeries.length} 点</Badge>
-          </CardHeader>
-          <CardContent>
-            {!cpuSeries.length ? (
-              <div className="grid h-56 place-items-center rounded-lg border border-dashed text-xs text-muted-foreground">
-                当前时间窗内暂无 CPU / Bucket 采样数据
-              </div>
-            ) : (
-              <div className="h-56 w-full">
-                <ResponsiveContainer width="100%" height={224} minWidth={240}>
-                  <LineChart data={cpuSeries} margin={{top: 8, right: 8, left: -12, bottom: 0}}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148,163,184,0.12)" />
-                    <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} stroke="#64748b" />
-                    <YAxis yAxisId="cpu" tickLine={false} axisLine={false} fontSize={11} stroke="#38bdf8" />
-                    <YAxis yAxisId="bucket" orientation="right" tickLine={false} axisLine={false} fontSize={11} stroke="#10b981" />
-                    <Tooltip
-                      contentStyle={{
-                        borderRadius: 8,
-                        border: '1px solid rgba(255,255,255,0.12)',
-                        background: '#0f141e',
-                        fontSize: 12,
-                      }}
-                    />
-                    <Legend wrapperStyle={{fontSize: 11}} />
-                    <Line
-                      yAxisId="cpu"
-                      type="monotone"
-                      dataKey="cpu_used"
-                      name="CPU 消耗"
-                      stroke="#38bdf8"
-                      strokeWidth={2}
-                      dot={false}
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      yAxisId="bucket"
-                      type="monotone"
-                      dataKey="cpu_bucket"
-                      name="最低 Bucket"
-                      stroke="#10b981"
-                      strokeWidth={2}
-                      dot={false}
-                      isAnimationActive={false}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+            <Badge color="zinc">{cpuSeries.length} 点</Badge>
+          </div>
+          <Divider className="my-4" />
 
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <Activity className="size-4 text-amber-400" />
-                房间储能与可用能量趋势
-              </CardTitle>
-              <CardDescription>
-                {effectiveRoom ? `${effectiveRoom.shard} · ${effectiveRoom.name}` : '未选定房间'}
-              </CardDescription>
+          {!cpuSeries.length ? (
+            <div className="grid h-56 place-items-center rounded-lg border border-dashed border-zinc-950/15 text-xs text-zinc-500 dark:border-white/10 dark:text-zinc-400">
+              当前时间窗内暂无 CPU / Bucket 采样数据
             </div>
-            <Badge variant="secondary">{roomSeries.length} 点</Badge>
-          </CardHeader>
-          <CardContent>
-            {!roomSeries.length ? (
-              <div className="grid h-56 place-items-center rounded-lg border border-dashed text-xs text-muted-foreground">
-                当前时间窗内暂无房间能量采样点
-              </div>
-            ) : (
-              <div className="h-56 w-full">
-                <ResponsiveContainer width="100%" height={224} minWidth={240}>
-                  <LineChart data={roomSeries} margin={{top: 8, right: 8, left: -8, bottom: 0}}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148,163,184,0.12)" />
-                    <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} stroke="#64748b" />
-                    <YAxis yAxisId="stored" tickFormatter={formatNumber} tickLine={false} axisLine={false} fontSize={11} stroke="#f59e0b" />
-                    <YAxis yAxisId="avail" orientation="right" tickFormatter={formatNumber} tickLine={false} axisLine={false} fontSize={11} stroke="#a855f7" />
-                    <Tooltip
-                      formatter={(value, name) => [formatNumber(value, 'full'), name]}
-                      contentStyle={{
-                        borderRadius: 8,
-                        border: '1px solid rgba(255,255,255,0.12)',
-                        background: '#0f141e',
-                        fontSize: 12,
-                      }}
-                    />
-                    <Legend wrapperStyle={{fontSize: 11}} />
-                    <Line
-                      yAxisId="stored"
-                      type="monotone"
-                      dataKey="storedEnergy"
-                      name="库存能量"
-                      stroke="#f59e0b"
-                      strokeWidth={2}
-                      dot={false}
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      yAxisId="avail"
-                      type="monotone"
-                      dataKey="energyAvailable"
-                      name="可用能量"
-                      stroke="#a855f7"
-                      strokeWidth={2}
-                      dot={false}
-                      isAnimationActive={false}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+          ) : (
+            <div className="h-56 w-full">
+              <ResponsiveContainer width="100%" height={224} minWidth={240}>
+                <LineChart data={cpuSeries} margin={{top: 8, right: 8, left: -12, bottom: 0}}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(161,161,170,0.14)" />
+                  <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} stroke="#71717a" />
+                  <YAxis yAxisId="cpu" tickLine={false} axisLine={false} fontSize={11} stroke="#38bdf8" />
+                  <YAxis yAxisId="bucket" orientation="right" tickLine={false} axisLine={false} fontSize={11} stroke="#10b981" />
+                  <Tooltip
+                    contentStyle={{
+                      borderRadius: 8,
+                      border: '1px solid rgba(255,255,255,0.12)',
+                      background: '#18181b',
+                      color: '#fafafa',
+                      fontSize: 12,
+                    }}
+                  />
+                  <Legend wrapperStyle={{fontSize: 11}} />
+                  <Line
+                    yAxisId="cpu"
+                    type="monotone"
+                    dataKey="cpu_used"
+                    name="CPU 消耗"
+                    stroke="#38bdf8"
+                    strokeWidth={2}
+                    dot={false}
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    yAxisId="bucket"
+                    type="monotone"
+                    dataKey="cpu_bucket"
+                    name="最低 Bucket"
+                    stroke="#10b981"
+                    strokeWidth={2}
+                    dot={false}
+                    isAnimationActive={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-lg bg-zinc-950/[0.02] p-5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <Subheading className="flex items-center gap-2">
+                <ChartBarIcon className="size-4 text-amber-400" />
+                <span>房间储能与可用能量趋势</span>
+              </Subheading>
+              <Text className="mt-0.5 text-xs">
+                {effectiveRoom ? `${effectiveRoom.shard} · ${effectiveRoom.name}` : '未选定房间'}
+              </Text>
+            </div>
+            <Badge color="zinc">{roomSeries.length} 点</Badge>
+          </div>
+          <Divider className="my-4" />
+
+          {!roomSeries.length ? (
+            <div className="grid h-56 place-items-center rounded-lg border border-dashed border-zinc-950/15 text-xs text-zinc-500 dark:border-white/10 dark:text-zinc-400">
+              当前时间窗内暂无房间能量采样点
+            </div>
+          ) : (
+            <div className="h-56 w-full">
+              <ResponsiveContainer width="100%" height={224} minWidth={240}>
+                <LineChart data={roomSeries} margin={{top: 8, right: 8, left: -8, bottom: 0}}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(161,161,170,0.14)" />
+                  <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} stroke="#71717a" />
+                  <YAxis yAxisId="stored" tickFormatter={formatNumber} tickLine={false} axisLine={false} fontSize={11} stroke="#f59e0b" />
+                  <YAxis yAxisId="avail" orientation="right" tickFormatter={formatNumber} tickLine={false} axisLine={false} fontSize={11} stroke="#a855f7" />
+                  <Tooltip
+                    formatter={(value, name) => [formatNumber(value, 'full'), name]}
+                    contentStyle={{
+                      borderRadius: 8,
+                      border: '1px solid rgba(255,255,255,0.12)',
+                      background: '#18181b',
+                      color: '#fafafa',
+                      fontSize: 12,
+                    }}
+                  />
+                  <Legend wrapperStyle={{fontSize: 11}} />
+                  <Line
+                    yAxisId="stored"
+                    type="monotone"
+                    dataKey="storedEnergy"
+                    name="库存能量"
+                    stroke="#f59e0b"
+                    strokeWidth={2}
+                    dot={false}
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    yAxisId="avail"
+                    type="monotone"
+                    dataKey="energyAvailable"
+                    name="可用能量"
+                    stroke="#a855f7"
+                    strokeWidth={2}
+                    dot={false}
+                    isAnimationActive={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* System Diagnostics */}
       <div className="flex items-center justify-between pt-2">
-        <h3 className="text-sm font-bold">系统运行诊断</h3>
-        <Button type="button" size="sm" variant="outline" onClick={refreshSystem} disabled={sysLoading}>
-          <RefreshCw className={cn('size-3.5', sysLoading && 'animate-spin')} />
-          刷新诊断
+        <Subheading>系统运行诊断</Subheading>
+        <Button type="button" outline onClick={refreshSystem} disabled={sysLoading}>
+          <ArrowPathIcon data-slot="icon" className={cn(sysLoading && 'animate-spin')} />
+          <span>刷新诊断</span>
         </Button>
       </div>
 
       {sysError && (
-        <div className="rounded-xl border border-rose-500/35 bg-rose-500/12 p-3 text-xs text-rose-300">
+        <div className="rounded-lg bg-rose-500/10 p-3 text-xs text-rose-600 ring-1 ring-rose-500/25 dark:text-rose-300">
           获取系统状态失败：{sysError}
         </div>
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         {/* WS & SSE Card */}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
+        <div className="rounded-lg bg-zinc-950/[0.02] p-5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <CardTitle className="flex items-center gap-2">
-                <Wifi className="size-4 text-emerald-400" />
-                WebSocket 与 SSE 流状态
-              </CardTitle>
-              <CardDescription>上游实时事件订阅与浏览器推送连接数</CardDescription>
+              <Subheading className="flex items-center gap-2">
+                <WifiIcon className="size-4 text-emerald-500" />
+                <span>WebSocket 与 SSE 流状态</span>
+              </Subheading>
+              <Text className="mt-0.5 text-xs">上游实时事件订阅与浏览器推送连接数</Text>
             </div>
-            <Badge variant={ws?.authenticated ? 'success' : ws?.enabled === false ? 'secondary' : 'warning'}>
+            <Badge color={ws?.authenticated ? 'emerald' : ws?.enabled === false ? 'zinc' : 'amber'}>
               {ws?.enabled === false ? 'WS 已禁用' : ws?.authenticated ? '已认证在线' : '重连 / 降级中'}
             </Badge>
-          </CardHeader>
-          <CardContent className="space-y-2 text-xs">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">WS 传输状态</span>
-              <span>{ws?.connected ? '已建立连接' : '未连接'}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">累计重连次数</span>
-              <span className="font-mono">{ws?.reconnectAttempts ?? 0}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">活跃 SSE 客户端数</span>
-              <span className="font-mono text-sky-400">{status?.sseClients ?? 0}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">最近连接时间</span>
-              <span className="font-mono">{formatDateTime(ws?.lastConnectedAt)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">最近有效帧时间</span>
-              <span className="font-mono">{formatDateTime(ws?.lastMessageAt)}</span>
-            </div>
-            {ws?.lastError && (
-              <div className="rounded-lg bg-rose-500/12 p-2 text-rose-300">{ws.lastError}</div>
-            )}
-          </CardContent>
-        </Card>
+          </div>
+          <Divider className="my-3" />
+          <DescriptionList>
+            <DescriptionTerm>WS 传输状态</DescriptionTerm>
+            <DescriptionDetails>{ws?.connected ? '已建立连接' : '未连接'}</DescriptionDetails>
+            <DescriptionTerm>累计重连次数</DescriptionTerm>
+            <DescriptionDetails className="font-mono tabular-nums">{ws?.reconnectAttempts ?? 0}</DescriptionDetails>
+            <DescriptionTerm>活跃 SSE 客户端数</DescriptionTerm>
+            <DescriptionDetails className="font-mono text-sky-600 tabular-nums dark:text-sky-400">{status?.sseClients ?? 0}</DescriptionDetails>
+            <DescriptionTerm>最近连接时间</DescriptionTerm>
+            <DescriptionDetails className="font-mono tabular-nums">{formatDateTime(ws?.lastConnectedAt)}</DescriptionDetails>
+            <DescriptionTerm>最近有效帧时间</DescriptionTerm>
+            <DescriptionDetails className="font-mono tabular-nums">{formatDateTime(ws?.lastMessageAt)}</DescriptionDetails>
+          </DescriptionList>
+          {ws?.lastError && (
+            <div className="mt-3 rounded-lg bg-rose-500/10 p-2 text-xs text-rose-600 dark:text-rose-300">{ws.lastError}</div>
+          )}
+        </div>
 
         {/* Outbox Poller & Memory Quota */}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
+        <div className="rounded-lg bg-zinc-950/[0.02] p-5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <CardTitle className="flex items-center gap-2">
-                <ShieldCheck className="size-4 text-sky-400" />
-                Memory 对账配额保护
-              </CardTitle>
-              <CardDescription>只读发件箱兜底巡检（每日官方额度 1,440 次）</CardDescription>
+              <Subheading className="flex items-center gap-2">
+                <ShieldCheckIcon className="size-4 text-sky-500" />
+                <span>Memory 对账配额保护</span>
+              </Subheading>
+              <Text className="mt-0.5 text-xs">只读发件箱兜底巡检（每日官方额度 1,440 次）</Text>
             </div>
-            <Badge variant={poller?.wsDegraded ? 'warning' : 'success'}>
+            <Badge color={poller?.wsDegraded ? 'amber' : 'emerald'}>
               {poller?.wsDegraded ? 'WS 断线高频巡检' : '低频补漏巡检'}
             </Badge>
-          </CardHeader>
-          <CardContent className="space-y-3 text-xs">
-            <div className="space-y-1.5">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">今日 Memory API 配额使用</span>
-                <span className="font-mono font-semibold">
-                  {poller?.dailyMemoryCalls ?? 0} / {poller?.dailyQuotaLimit ?? 1440} ({quotaPct.toFixed(1)}%)
-                </span>
-              </div>
-              <Progress
-                value={quotaPct}
-                className="h-2"
-                barClassName={quotaPct > 80 ? 'bg-rose-500' : quotaPct > 50 ? 'bg-amber-400' : 'bg-emerald-400'}
-              />
-            </div>
+          </div>
+          <Divider className="my-3" />
+          <div className="mb-3 space-y-1.5 text-xs">
             <div className="flex justify-between">
-              <span className="text-muted-foreground">累计巡检调用</span>
-              <span className="font-mono">{poller?.totalMemoryCalls ?? 0} 次</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">最近巡检时间</span>
-              <span className="font-mono">{formatDateTime(poller?.lastPollAt)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">最近触发原因</span>
-              <span>{formatPollReasonLabel(poller?.lastReason)}</span>
-            </div>
-            {poller?.lastError && (
-              <div className="rounded-lg bg-rose-500/12 p-2 text-rose-300">{poller.lastError}</div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* SQLite Storage */}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <Database className="size-4 text-violet-400" />
-                SQLite 存储引擎状态
-              </CardTitle>
-              <CardDescription>WAL 模式本地单库存储 · 自动降采样归档</CardDescription>
-            </div>
-            <Badge variant="info">{formatBytes(storage?.dbSizeBytes)}</Badge>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              {Object.entries(storage?.counts || {}).map(([table, count]) => (
-                <div key={table} className="flex items-center justify-between rounded-lg border bg-secondary/40 px-2.5 py-1.5">
-                  <span className="text-muted-foreground">{formatStorageTableLabel(table)}</span>
-                  <span className="font-mono font-semibold text-foreground">{count}</span>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Bark Channel Status (Strictly Masked) */}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <BellRing className="size-4 text-amber-400" />
-                Bark 通知通道状态
-              </CardTitle>
-              <CardDescription>密钥严格保留在服务端，界面仅显示脱敏标识</CardDescription>
-            </div>
-            <Badge variant={bark?.configured ? 'success' : 'secondary'}>
-              {bark?.configured ? '已配置就绪' : '未配置'}
-            </Badge>
-          </CardHeader>
-          <CardContent className="space-y-2 text-xs">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">脱敏目标标识</span>
-              <span className="font-mono">{bark?.targetLabel || 'unconfigured'}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">P0 紧急通知级别</span>
-              <span className="font-mono">{bark?.criticalLevel || 'timeSensitive'}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">演练模式（仅入库不发外部）</span>
-              <span>{bark?.dryRun ? '已开启' : '未开启'}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">后台采样状态</span>
-              <span className={status?.sampler?.lastError ? 'text-rose-400' : 'text-emerald-400'}>
-                {status?.sampler?.lastError || '运行正常'}
+              <span className="text-zinc-500 dark:text-zinc-400">今日 Memory API 配额使用</span>
+              <span className="font-mono font-semibold text-zinc-950 tabular-nums dark:text-white">
+                {poller?.dailyMemoryCalls ?? 0} / {poller?.dailyQuotaLimit ?? 1440} ({quotaPct.toFixed(1)}%)
               </span>
             </div>
-          </CardContent>
-        </Card>
+            <Progress
+              value={quotaPct}
+              className="h-2"
+              barClassName={quotaPct > 80 ? 'bg-rose-500' : quotaPct > 50 ? 'bg-amber-400' : 'bg-emerald-400'}
+            />
+          </div>
+          <DescriptionList>
+            <DescriptionTerm>累计巡检调用</DescriptionTerm>
+            <DescriptionDetails className="font-mono tabular-nums">{poller?.totalMemoryCalls ?? 0} 次</DescriptionDetails>
+            <DescriptionTerm>最近巡检时间</DescriptionTerm>
+            <DescriptionDetails className="font-mono tabular-nums">{formatDateTime(poller?.lastPollAt)}</DescriptionDetails>
+            <DescriptionTerm>最近触发原因</DescriptionTerm>
+            <DescriptionDetails>{formatPollReasonLabel(poller?.lastReason)}</DescriptionDetails>
+          </DescriptionList>
+          {poller?.lastError && (
+            <div className="mt-3 rounded-lg bg-rose-500/10 p-2 text-xs text-rose-600 dark:text-rose-300">{poller.lastError}</div>
+          )}
+        </div>
+
+        {/* SQLite Storage */}
+        <div className="rounded-lg bg-zinc-950/[0.02] p-5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <Subheading className="flex items-center gap-2">
+                <CircleStackIcon className="size-4 text-violet-400" />
+                <span>SQLite 存储引擎状态</span>
+              </Subheading>
+              <Text className="mt-0.5 text-xs">WAL 模式本地单库存储 · 自动降采样归档</Text>
+            </div>
+            <Badge color="sky">{formatBytes(storage?.dbSizeBytes)}</Badge>
+          </div>
+          <Divider className="my-3" />
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            {Object.entries(storage?.counts || {}).map(([table, count]) => (
+              <div
+                key={table}
+                className="flex items-center justify-between rounded-lg bg-zinc-950/[0.02] px-3 py-2 ring-1 ring-inset ring-zinc-950/5 dark:bg-white/[0.02] dark:ring-white/10"
+              >
+                <span className="text-zinc-500 dark:text-zinc-400">{formatStorageTableLabel(table)}</span>
+                <span className="font-mono font-semibold text-zinc-950 tabular-nums dark:text-white">{count}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Bark Channel Status (Strictly Masked) */}
+        <div className="rounded-lg bg-zinc-950/[0.02] p-5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <Subheading className="flex items-center gap-2">
+                <BellAlertIcon className="size-4 text-amber-400" />
+                <span>Bark 通知通道状态</span>
+              </Subheading>
+              <Text className="mt-0.5 text-xs">密钥严格保留在服务端，界面仅显示脱敏标识</Text>
+            </div>
+            <Badge color={bark?.configured ? 'emerald' : 'zinc'}>
+              {bark?.configured ? '已配置就绪' : '未配置'}
+            </Badge>
+          </div>
+          <Divider className="my-3" />
+          <DescriptionList>
+            <DescriptionTerm>脱敏目标标识</DescriptionTerm>
+            <DescriptionDetails className="font-mono">{bark?.targetLabel || 'unconfigured'}</DescriptionDetails>
+            <DescriptionTerm>P0 紧急通知级别</DescriptionTerm>
+            <DescriptionDetails className="font-mono">{bark?.criticalLevel || 'timeSensitive'}</DescriptionDetails>
+            <DescriptionTerm>演练模式</DescriptionTerm>
+            <DescriptionDetails>{bark?.dryRun ? '已开启（仅入库不发外部）' : '未开启'}</DescriptionDetails>
+            <DescriptionTerm>后台采样状态</DescriptionTerm>
+            <DescriptionDetails className={status?.sampler?.lastError ? 'text-rose-500 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}>
+              {status?.sampler?.lastError || '运行正常'}
+            </DescriptionDetails>
+          </DescriptionList>
+        </div>
       </div>
     </div>
   );

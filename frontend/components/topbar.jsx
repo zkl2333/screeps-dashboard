@@ -1,6 +1,48 @@
-import {Moon, RefreshCw, Search, Sun, Wifi, WifiOff} from 'lucide-react';
-import {cn} from '../lib/utils.js';
+import {
+  ArrowPathIcon,
+  MagnifyingGlassIcon,
+  MoonIcon,
+  SignalIcon,
+  SignalSlashIcon,
+  SunIcon,
+} from '@heroicons/react/16/solid';
+import {Button} from './catalyst/button.jsx';
+import {Navbar, NavbarDivider, NavbarItem, NavbarSection, NavbarSpacer} from './catalyst/navbar.jsx';
 import {formatTimeShort, formatUpdated} from '../lib/format.js';
+import {cn} from '../lib/utils.js';
+
+export function MobileNavbar({
+  loading = false,
+  onRefresh,
+  onOpenCommandPalette,
+  theme = 'dark',
+  onToggleTheme,
+}) {
+  return (
+    <Navbar>
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="grid size-6 shrink-0 place-items-center rounded-md bg-zinc-950 text-[10px] font-semibold text-white dark:bg-white/10">
+          SC
+        </span>
+        <span className="truncate text-sm font-semibold text-zinc-950 dark:text-white">
+          帝国指挥台
+        </span>
+      </div>
+      <NavbarSpacer />
+      <NavbarSection className="gap-1">
+        <NavbarItem onClick={onOpenCommandPalette} aria-label="打开命令面板">
+          <MagnifyingGlassIcon />
+        </NavbarItem>
+        <NavbarItem onClick={onRefresh} disabled={loading} aria-label="刷新数据">
+          <ArrowPathIcon className={cn(loading && 'animate-spin')} />
+        </NavbarItem>
+        <NavbarItem onClick={onToggleTheme} aria-label="切换主题">
+          {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+        </NavbarItem>
+      </NavbarSection>
+    </Navbar>
+  );
+}
 
 export function Topbar({
   shards = [],
@@ -21,17 +63,17 @@ export function Topbar({
   const wsAuthenticated = Boolean(wsStatus?.authenticated);
 
   return (
-    <header className="sticky top-0 z-20 flex min-h-13 shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-popover/95 px-3 py-2 backdrop-blur md:px-5">
+    <header className="sticky top-0 z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-zinc-950/5 bg-white/95 px-4 py-2.5 backdrop-blur lg:px-6 dark:border-white/10 dark:bg-zinc-900/95">
       {/* Dynamic Shard Switcher */}
       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
         <button
           type="button"
           onClick={() => onSelectShard('all')}
           className={cn(
-            'shrink-0 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
+            'shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition-colors',
             selectedShard === 'all'
-              ? 'border-sky-500/40 bg-sky-500/15 text-sky-400'
-              : 'border-border bg-secondary text-muted-foreground hover:text-foreground',
+              ? 'bg-zinc-950 text-white ring-zinc-950 dark:bg-white/10 dark:text-white dark:ring-white/20'
+              : 'bg-transparent text-zinc-600 ring-zinc-950/10 hover:bg-zinc-950/5 hover:text-zinc-950 dark:text-zinc-400 dark:ring-white/10 dark:hover:bg-white/5 dark:hover:text-white',
           )}
         >
           全部镜面
@@ -51,16 +93,16 @@ export function Topbar({
               type="button"
               onClick={() => onSelectShard(active ? 'all' : shard)}
               className={cn(
-                'flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors',
+                'flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs ring-1 ring-inset transition-colors',
                 active
-                  ? 'border-sky-500/40 bg-sky-500/15 text-sky-400'
-                  : 'border-border bg-secondary text-muted-foreground hover:text-foreground',
+                  ? 'bg-zinc-950 text-white ring-zinc-950 dark:bg-white/10 dark:text-white dark:ring-white/20'
+                  : 'bg-transparent text-zinc-600 ring-zinc-950/10 hover:bg-zinc-950/5 hover:text-zinc-950 dark:text-zinc-400 dark:ring-white/10 dark:hover:bg-white/5 dark:hover:text-white',
               )}
             >
               <span className={cn('size-1.5 rounded-full', dotColor)} />
               <span className="font-mono font-semibold">{shard}</span>
               {hb?.lastGameTick != null && (
-                <span className="hidden font-mono text-[11px] opacity-75 lg:inline">
+                <span className="hidden font-mono text-[11px] opacity-70 tabular-nums lg:inline">
                   #{hb.lastGameTick.toLocaleString('zh-CN')}
                 </span>
               )}
@@ -69,30 +111,30 @@ export function Topbar({
         })}
       </div>
 
-      {/* Right Status & Actions */}
-      <div className="flex shrink-0 items-center gap-2">
+      {/* Right Status & Actions (Desktop focused, mobile uses MobileNavbar for icon actions) */}
+      <div className="hidden shrink-0 items-center gap-2 lg:flex">
         {/* SSE + Upstream WS Indicator */}
         <div
-          className="hidden items-center gap-2 rounded-lg border bg-secondary px-2.5 py-1 text-[11px] sm:flex"
+          className="flex items-center gap-2 rounded-lg bg-zinc-950/[0.03] px-2.5 py-1 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/5 dark:ring-white/10"
           title={`实时推送流: ${sseConnected ? '已连接' : '连接中'} · 上游 WebSocket: ${wsAuthenticated ? '已认证' : wsStatus?.enabled === false ? '已禁用' : '重连中'}`}
         >
-          <span className="flex items-center gap-1">
+          <span className="flex items-center gap-1.5">
             <span
               className={cn(
                 'size-1.5 rounded-full',
                 sseConnected ? 'bg-emerald-500 animate-tactical-pulse' : 'bg-amber-500',
               )}
             />
-            <span className="text-muted-foreground">SSE</span>
+            <span className="text-zinc-600 dark:text-zinc-300">SSE</span>
           </span>
-          <span className="text-border">|</span>
+          <NavbarDivider className="h-3.5" />
           <span className="flex items-center gap-1">
             {wsAuthenticated ? (
-              <Wifi className="size-3 text-emerald-400" />
+              <SignalIcon className="size-3.5 text-emerald-500" />
             ) : (
-              <WifiOff className="size-3 text-amber-400" />
+              <SignalSlashIcon className="size-3.5 text-amber-500" />
             )}
-            <span className="text-muted-foreground">
+            <span className="text-zinc-600 dark:text-zinc-300">
               {wsStatus?.enabled === false ? 'WS 关' : wsAuthenticated ? 'WS 在线' : 'WS 待连'}
             </span>
           </span>
@@ -100,47 +142,49 @@ export function Topbar({
 
         {/* Last sampling time */}
         <span
-          className="hidden font-mono text-[11px] text-muted-foreground xl:inline"
+          className="hidden font-mono text-xs text-zinc-500 tabular-nums xl:inline dark:text-zinc-400"
           title={lastUpdatedAt ? `最近采样：${formatTimeShort(lastUpdatedAt)}` : ''}
         >
           {error ? '采样异常' : formatUpdated(lastUpdatedAt)}
         </span>
 
         {/* Cmd+K Palette Trigger */}
-        <button
+        <Button
           type="button"
+          outline
           onClick={onOpenCommandPalette}
           data-cmdk-trigger="true"
-          className="flex items-center gap-2 rounded-lg border bg-secondary px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
           title="全局命令面板 (⌘K / Ctrl+K)"
         >
-          <Search className="size-3.5" />
-          <span className="hidden sm:inline">搜索房间 / 跳转…</span>
-          <kbd className="hidden rounded bg-background/60 px-1.5 py-0.5 font-mono text-[10px] sm:inline">⌘K</kbd>
-        </button>
+          <MagnifyingGlassIcon data-slot="icon" />
+          <span>搜索 / 跳转…</span>
+          <kbd className="ml-1 rounded bg-zinc-950/5 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-500 dark:bg-white/10 dark:text-zinc-400">
+            ⌘K
+          </kbd>
+        </Button>
 
         {/* Manual Refresh */}
-        <button
+        <Button
           type="button"
+          outline
           onClick={onRefresh}
           disabled={loading}
-          className="inline-flex items-center gap-1 rounded-lg border bg-secondary px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
           title="手动刷新数据"
         >
-          <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-          <span className="hidden md:inline">刷新</span>
-        </button>
+          <ArrowPathIcon data-slot="icon" className={cn(loading && 'animate-spin')} />
+          <span>刷新</span>
+        </Button>
 
         {/* Theme Toggle */}
-        <button
+        <Button
           type="button"
+          outline
           onClick={onToggleTheme}
-          className="inline-flex items-center justify-center rounded-lg border bg-secondary p-1.5 text-muted-foreground transition-colors hover:text-foreground"
           title={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}
           aria-label="切换主题"
         >
-          {theme === 'dark' ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-        </button>
+          {theme === 'dark' ? <SunIcon data-slot="icon" /> : <MoonIcon data-slot="icon" />}
+        </Button>
       </div>
     </header>
   );

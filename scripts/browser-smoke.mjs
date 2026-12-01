@@ -454,17 +454,18 @@ try {
   assert.equal(scrollMetrics.asideBottomDelta, 0, 'aside bottom must not move on scroll');
   assert.equal(scrollMetrics.bottomTopDelta, 0, 'sidebar bottom status top must not move on scroll');
   assert.equal(scrollMetrics.bottomBottomDelta, 0, 'sidebar bottom status bottom must not move on scroll');
-  await page.screenshot({path: join(artifactDir, 'v3-overview-scrolled.png')});
+  await page.screenshot({path: join(artifactDir, 'catalyst-overview.png')});
 
   // Open RoomDetailDrawer and verify interactive 50x50 real map + hover probe
   await page.evaluate(() => { document.querySelector('main').scrollTop = 0; });
   await page.locator('[data-room-card="shard2:E43N29"]').click();
   await page.waitForSelector('[role="dialog"]', {timeout: 10_000});
   await page.locator('[data-interactive-map="true"][data-terrain-ready="true"]').waitFor({timeout: 10_000});
+  await page.waitForTimeout(260);
   const mapBox = await page.locator('[data-interactive-map="true"] canvas').boundingBox();
   await page.mouse.move(mapBox.x + mapBox.width * 0.45, mapBox.y + mapBox.height * 0.45);
   await page.getByText(/\(\d+, \d+\)/).waitFor({timeout: 5_000});
-  await page.screenshot({path: join(artifactDir, 'v3-drawer-realmap.png')});
+  await page.screenshot({path: join(artifactDir, 'catalyst-drawer.png')});
 
   await page.locator('[data-drawer-tab="resources"]').click();
   await page.getByText('仓库与终端完整资源清单').waitFor({timeout: 10_000});
@@ -496,6 +497,7 @@ try {
   await page.getByText('SSE实时推送测试告警').waitFor({timeout: 10_000});
   await page.locator('[data-alert-id]').first().getByRole('button', {name: '确认'}).click();
   await page.locator('[data-alert-id]').first().getByText('已确认', {exact: true}).waitFor({timeout: 10_000});
+  await page.screenshot({path: join(artifactDir, 'catalyst-alerts.png')});
   await page.locator('[data-alert-subtab="mutes"]').click();
   await page.getByPlaceholder('房间（如 E43N29）').fill('E44N28');
   await page.getByRole('button', {name: '添加静默规则'}).click();
@@ -525,7 +527,7 @@ try {
   assert.notEqual(zoomBefore, zoomAfter, 'Empire map zoom must update scale label');
   await page.locator('[data-empire-layer="resources"]').click();
   await page.waitForTimeout(300);
-  await page.screenshot({path: join(artifactDir, 'v3-empire-map.png')});
+  await page.screenshot({path: join(artifactDir, 'catalyst-empire-map.png')});
 
   // Click "在规划器中模拟此房" to jump to View 5 (Plan Sim) with real RoomPlanGenerator!
   await page.locator('[data-empire-sim-room="E43N29"]').click();
@@ -549,7 +551,7 @@ try {
   assert.equal(await page.locator('[data-plan-layer="core"]').isChecked(), false);
   assert.equal(await page.locator('[data-plan-layer="rampart"]').isChecked(), true);
   await page.waitForTimeout(150);
-  await page.screenshot({path: join(artifactDir, 'v3-plan-sim.png')});
+  await page.screenshot({path: join(artifactDir, 'catalyst-plan-sim.png')});
 
   // View 6: Live Console + SSE live log append
   await page.locator('[data-nav="console"]').click();
@@ -583,7 +585,7 @@ try {
   await mobile.goto(baseUrl, {waitUntil: 'networkidle', timeout: 60_000});
   await mobile.locator('[data-room-card="shard2:E43N29"]').waitFor({timeout: 15_000});
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
-  await mobile.screenshot({path: join(artifactDir, 'v3-mobile.png')});
+  await mobile.screenshot({path: join(artifactDir, 'catalyst-mobile.png')});
 
   for (const navId of ['strategy', 'empire-map', 'plan-sim']) {
     await mobile.locator(`[data-mobile-nav="${navId}"]`).click();

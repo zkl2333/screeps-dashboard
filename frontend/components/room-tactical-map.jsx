@@ -1,5 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {Compass} from 'lucide-react';
+import {MapIcon} from '@heroicons/react/16/solid';
+import {Button} from './catalyst/button.jsx';
 import {
   decodeTerrainMask,
   fetchRoomTerrain,
@@ -377,7 +378,7 @@ export function RoomTacticalMap({
     return (
       <div
         className={cn(
-          'relative shrink-0 overflow-hidden rounded-lg border border-border bg-[#090d14]',
+          'relative shrink-0 overflow-hidden rounded-lg bg-[#090d14] ring-1 ring-zinc-950/10 dark:ring-white/10',
           className,
         )}
         style={{width: size, height: size}}
@@ -385,7 +386,7 @@ export function RoomTacticalMap({
         data-terrain-ready={isValidTerrainString(terrain) ? 'true' : 'false'}
       >
         <canvas ref={canvasRef} className="block size-full" />
-        <span className="absolute bottom-1 left-1 rounded border border-white/15 bg-slate-950/85 px-1 py-0.5 font-mono text-[10px] font-bold text-slate-100">
+        <span className="absolute bottom-1 left-1 rounded bg-zinc-950/85 px-1 py-0.5 font-mono text-[10px] font-semibold text-zinc-100 ring-1 ring-white/15">
           RCL{room?.rcl ?? 0}
         </span>
       </div>
@@ -408,32 +409,37 @@ export function RoomTacticalMap({
   }
 
   return (
-    <div className={cn('rounded-xl border bg-card p-3.5', className)}>
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+    <div
+      className={cn(
+        'rounded-lg bg-zinc-950/[0.02] p-4 ring-1 ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10',
+        className,
+      )}
+    >
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="text-xs font-semibold text-foreground">
+          <div className="text-xs font-semibold text-zinc-950 dark:text-white">
             50×50 真实战术地图
           </div>
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
             {isValidTerrainString(terrain) ? '真实地形与对象坐标已同步' : '正在加载真实地形…'}
           </div>
         </div>
         {onOpenPlanSim && roomName && (
-          <button
+          <Button
             type="button"
+            outline
             data-open-plan-sim={roomName}
             onClick={() => onOpenPlanSim(roomName, shard)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2.5 py-1 text-xs font-medium text-sky-400 transition-colors hover:bg-sky-500/20"
           >
-            <Compass className="size-3.5" />
-            在规划器中模拟此房
-          </button>
+            <MapIcon data-slot="icon" />
+            <span>在规划器中模拟此房</span>
+          </Button>
         )}
       </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
         <div
-          className="relative shrink-0 overflow-hidden rounded-lg border border-border bg-[#090d14]"
+          className="relative shrink-0 overflow-hidden rounded-lg bg-[#090d14] ring-1 ring-zinc-950/10 dark:ring-white/10"
           style={{width: size, height: size, maxWidth: '100%'}}
           data-room-tactical-map={roomName}
           data-interactive-map="true"
@@ -445,19 +451,21 @@ export function RoomTacticalMap({
             onMouseLeave={() => setHoverTile(null)}
             className="block size-full cursor-crosshair"
           />
-          <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded border border-white/15 bg-slate-950/85 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-100">
+          <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-zinc-950/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-100 ring-1 ring-white/15">
             {roomName} · RCL{room?.rcl ?? 0}
           </span>
         </div>
 
         <div className="min-w-0 flex-1 space-y-2.5 text-xs">
-          <div className="rounded-lg border bg-secondary/40 p-2.5">
-            <div className="text-[11px] font-medium text-muted-foreground">格点探测</div>
+          <div className="rounded-lg bg-zinc-950/[0.02] p-3 ring-1 ring-zinc-950/5 dark:bg-white/[0.03] dark:ring-white/10">
+            <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">格点探测</div>
             {hoverInfo ? (
-              <div className="mt-1 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2 font-mono">
-                  <span className="font-bold text-sky-400">({hoverInfo.x}, {hoverInfo.y})</span>
-                  <span className="rounded bg-background/70 px-1.5 py-0.5 text-[11px] text-foreground">
+              <div className="mt-1.5 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+                  <span className="font-semibold text-sky-600 dark:text-sky-400">
+                    ({hoverInfo.x}, {hoverInfo.y})
+                  </span>
+                  <span className="rounded bg-zinc-950/5 px-1.5 py-0.5 text-[11px] text-zinc-950 dark:bg-white/10 dark:text-zinc-100">
                     {hoverInfo.terrainLabel}
                   </span>
                 </div>
@@ -466,24 +474,24 @@ export function RoomTacticalMap({
                     hoverInfo.objects.map((obj, idx) => (
                       <span
                         key={`${obj.type}-${idx}`}
-                        className="rounded border border-border bg-background/70 px-1.5 py-0.5 text-[11px] text-foreground"
+                        className="rounded bg-zinc-950/5 px-1.5 py-0.5 text-[11px] text-zinc-900 ring-1 ring-zinc-950/10 dark:bg-white/5 dark:text-zinc-200 dark:ring-white/10"
                       >
                         {obj.label}
                       </span>
                     ))
                   ) : (
-                    <span className="text-[11px] text-muted-foreground">空地 / 无建筑单位</span>
+                    <span className="text-[11px] text-zinc-500 dark:text-zinc-400">空地 / 无建筑单位</span>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="mt-1 text-[11px] text-muted-foreground">
+              <div className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
                 将鼠标悬停在左侧地图格点，查看精确坐标、地形与建筑/creep 详情。
               </div>
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 text-[11px] text-muted-foreground sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-1.5 text-[11px] text-zinc-500 sm:grid-cols-3 dark:text-zinc-400">
             <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-sky-400" />母巢</span>
             <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-xs bg-blue-400" />塔</span>
             <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-xs bg-orange-400" />仓库/终端</span>

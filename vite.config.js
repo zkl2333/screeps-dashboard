@@ -14,7 +14,7 @@ export default defineConfig({
           groups: [
             {name: 'react-vendor', test: /node_modules\/(react|react-dom)\//},
             {name: 'charts-vendor', test: /node_modules\/(recharts|d3-|victory-vendor)/},
-            {name: 'ui-vendor', test: /node_modules\/@radix-ui\//},
+            {name: 'ui-vendor', test: /node_modules\/(@headlessui|motion|@heroicons)\//},
           ],
         },
       },
