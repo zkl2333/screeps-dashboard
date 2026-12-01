@@ -465,7 +465,7 @@ export function OverviewView({
                     }
                   }}
                   className={cn(
-                    'group grid cursor-pointer grid-cols-[84px_1fr] gap-3 rounded-xl border bg-card p-3 text-left transition-all hover:-translate-y-0.5 hover:border-border-strong hover:bg-accent',
+                    'group grid cursor-pointer grid-cols-[88px_1fr] gap-3 rounded-xl border bg-card p-3 text-left transition-all hover:-translate-y-0.5 hover:border-border-strong hover:bg-accent',
                     state.hasNuke || state.hasHostiles
                       ? 'border-rose-500/50 shadow-sm shadow-rose-500/10'
                       : state.lowEnergy || state.lowTower
@@ -473,7 +473,7 @@ export function OverviewView({
                         : 'border-border',
                   )}
                 >
-                  <RoomTacticalMap room={room} size={84} />
+                  <RoomTacticalMap room={room} size={88} />
 
                   <div className="flex min-w-0 flex-col justify-between gap-1.5">
                     <div className="flex items-center justify-between gap-1.5">

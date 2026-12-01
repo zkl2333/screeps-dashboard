@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {AlertTriangle, ArrowRight, Globe2, MapPin, RefreshCw, Search, Sun} from 'lucide-react';
+import {AlertTriangle, ArrowRight, Compass, Globe2, MapPin, RefreshCw, Search, Sun} from 'lucide-react';
 import {Badge} from './ui/badge.jsx';
 import {NAV_ITEMS} from './app-sidebar.jsx';
 import {evaluateRoomAlertState} from '../lib/selectors.js';
@@ -11,6 +11,7 @@ export function CommandPalette({
   rooms = [],
   shards = [],
   onSelectRoom,
+  onOpenPlanSim,
   onSelectView,
   onSelectShard,
   onRefresh,
@@ -49,18 +50,35 @@ export function CommandPalette({
     }
 
     const trimmedUpper = query.trim().toUpperCase();
-    if (/^[EW]\d+[NS]\d+$/.test(trimmedUpper) && !rooms.some(r => r.name === trimmedUpper)) {
-      list.unshift({
-        id: `arbitrary:${trimmedUpper}`,
-        group: '查询房间',
-        label: `直达房间 ${trimmedUpper}`,
-        sub: `按当前/默认镜面查询公开房间对象`,
-        hint: '任意房',
-        hintVariant: 'info',
-        icon: MapPin,
-        keywords: trimmedUpper,
-        run: () => onSelectRoom(trimmedUpper, shards[0] || undefined),
-      });
+    if (/^[EW]\d+[NS]\d+$/.test(trimmedUpper)) {
+      const matchedRoom = rooms.find(r => r.name === trimmedUpper);
+      const targetShard = matchedRoom?.shard || shards[0] || undefined;
+      if (onOpenPlanSim) {
+        list.push({
+          id: `plansim:${trimmedUpper}`,
+          group: '房间规划',
+          label: `在规划器中模拟 ${trimmedUpper}`,
+          sub: `在沙盒规划模拟器中运行 ${targetShard ? `${targetShard}/` : ''}${trimmedUpper}`,
+          hint: '模拟',
+          hintVariant: 'success',
+          icon: Compass,
+          keywords: `${trimmedUpper} 规划 模拟 plan sim`,
+          run: () => onOpenPlanSim(trimmedUpper, targetShard),
+        });
+      }
+      if (!matchedRoom) {
+        list.unshift({
+          id: `arbitrary:${trimmedUpper}`,
+          group: '查询房间',
+          label: `直达房间 ${trimmedUpper}`,
+          sub: '按当前/默认镜面查询公开房间对象',
+          hint: '任意房',
+          hintVariant: 'info',
+          icon: MapPin,
+          keywords: trimmedUpper,
+          run: () => onSelectRoom(trimmedUpper, targetShard),
+        });
+      }
     }
 
     for (const nav of NAV_ITEMS) {
@@ -141,7 +159,7 @@ export function CommandPalette({
 
     if (!q) return list.slice(0, 24);
     return list.filter(item => item.keywords.toLowerCase().includes(q) || item.label.toLowerCase().includes(q)).slice(0, 24);
-  }, [query, rooms, shards, onSelectRoom, onSelectView, onSelectShard, onRefresh, onShowUnackedAlerts, onToggleTheme]);
+  }, [query, rooms, shards, onSelectRoom, onOpenPlanSim, onSelectView, onSelectShard, onRefresh, onShowUnackedAlerts, onToggleTheme]);
 
   useEffect(() => {
     setActiveIndex(0);

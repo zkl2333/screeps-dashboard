@@ -41,7 +41,7 @@ const DRAWER_TABS = [
   {id: 'trends', label: '趋势与告警'},
 ];
 
-export function RoomDetailDrawer({selection, onClose, onAckAlert}) {
+export function RoomDetailDrawer({selection, onClose, onAckAlert, onOpenPlanSim}) {
   const open = Boolean(selection);
   const [activeTab, setActiveTab] = useState('overview');
   const [expanded, setExpanded] = useState(false);
@@ -188,6 +188,16 @@ export function RoomDetailDrawer({selection, onClose, onAckAlert}) {
               {/* Tab 1: Overview */}
               {activeTab === 'overview' && (
                 <div className="space-y-4">
+                  <RoomTacticalMap
+                    room={data}
+                    size={260}
+                    interactive
+                    onOpenPlanSim={(roomName, roomShard) => {
+                      onClose();
+                      onOpenPlanSim?.(roomName, roomShard);
+                    }}
+                  />
+
                   {/* Controller & Energy Summary */}
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <div className="rounded-xl border bg-card p-3">

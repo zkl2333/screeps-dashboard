@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  clearRoomTerrainCache,
+  decodeTerrainMask,
+  fetchRoomTerrain,
+  getCachedRoomTerrain,
+  getTerrainLabel,
+  seedRoomTerrainCache,
+} from '../frontend/lib/terrain-cache.js';
+import {buildRoomMapObjectIndex, describeRoomTile} from '../frontend/lib/room-map.js';
+import {
+  computeRoomBounds,
+  formatWorldX,
+  formatWorldY,
+  mergeEmpireShards,
+} from '../frontend/lib/empire-map-helpers.js';
+import {
+  buildTileTagIndex,
+  getLayerPreset,
+  isValidRoomInput,
+} from '../frontend/lib/plan-sim-helpers.js';
+
+test('terrain-cache deduplicates inflight requests and caches per shard:room', async () => {
+  clearRoomTerrainCache();
+  let calls = 0;
+  const validTerrain = '0'.repeat(2500);
+  const mockFetch = async path => {
+    calls++;
+    assert.equal(path, '/api/rooms/E43N29/terrain?shard=shard2');
+    return {shard: 'shard2', room: 'E43N29', terrain: validTerrain};
+  };
+
+  const [a, b] = await Promise.all([
+    fetchRoomTerrain('E43N29', 'shard2', mockFetch),
+    fetchRoomTerrain('E43N29', 'shard2', mockFetch),
+  ]);
+  assert.equal(calls, 1);
+  assert.equal(a, validTerrain);
+  assert.equal(b, validTerrain);
+  assert.equal(getCachedRoomTerrain('E43N29', 'shard2'), validTerrain);
+
+  const c = await fetchRoomTerrain('E43N29', 'shard2', mockFetch);
+  assert.equal(calls, 1);
+  assert.equal(c, validTerrain);
+
+  seedRoomTerrainCache('W3N16', 'shardSeason', '1'.repeat(2500));
+  assert.equal(getCachedRoomTerrain('W3N16', 'shardSeason'), '1'.repeat(2500));
+});
+
+test('decodeTerrainMask and describeRoomTile resolve terrain and mapObjects coordinates', () => {
+  assert.equal(decodeTerrainMask('0'.charCodeAt(0)), 0);
+  assert.equal(decodeTerrainMask('1'.charCodeAt(0)), 1);
+  assert.equal(decodeTerrainMask('2'.charCodeAt(0)), 2);
+  assert.equal(decodeTerrainMask('3'.charCodeAt(0)), 1);
+  assert.equal(getTerrainLabel(0), '平原');
+  assert.equal(getTerrainLabel(1), '自然墙');
+  assert.equal(getTerrainLabel(2), '沼泽');
+
+  const terrainArr = Array.from({length: 2500}, () => '0');
+  terrainArr[10 * 50 + 20] = '2';
+  const terrain = terrainArr.join('');
+
+  const objectIndex = buildRoomMapObjectIndex({
+    spawns: [[20, 10]],
+    ramparts: [[20, 10]],
+    controller: [30, 30],
+    mineral: [5, 5, 'L'],
+  });
+  const tile = describeRoomTile({x: 20, y: 10, terrain, objectIndex});
+  assert.equal(tile.terrainLabel, '沼泽');
+  assert.deepEqual(tile.objects.map(o => o.label), ['城墙', '母巢']);
+});
+
+test('empire-map-helpers formats world coordinates and merges shard lists', () => {
+  assert.equal(formatWorldX(0), 'E0');
+  assert.equal(formatWorldX(-1), 'W0');
+  assert.equal(formatWorldY(0), 'S0');
+  assert.equal(formatWorldY(-1), 'N0');
+
+  const merged = mergeEmpireShards(['shard3', 'shardCustom'], ['shard2', 'shardX']);
+  assert.ok(merged.includes('shardSeason'));
+  assert.ok(merged.includes('shardCustom'));
+
+  const bounds = computeRoomBounds([{wx: -2, wy: 3}, {wx: 5, wy: -4}]);
+  assert.deepEqual(bounds, {minX: -2, maxX: 5, minY: -4, maxY: 3});
+});
+
+test('plan-sim-helpers builds tile tag index, presets, and room validation', () => {
+  assert.equal(isValidRoomInput('e43n29'), true);
+  assert.equal(isValidRoomInput('invalid'), false);
+
+  const defense = getLayerPreset('defense');
+  assert.equal(defense.rampart, true);
+  assert.equal(defense.core, false);
+
+  const idx = buildTileTagIndex({
+    positionsByType: {
+      spawn: [[25, 25]],
+      rampart: [[25, 25]],
+    },
+  });
+  assert.deepEqual(idx.get(25 * 50 + 25), ['rampart', 'spawn']);
+});

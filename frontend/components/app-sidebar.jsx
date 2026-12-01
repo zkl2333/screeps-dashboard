@@ -1,4 +1,14 @@
-import {Activity, Bell, Crosshair, Database, Shield, Swords, Terminal, TrendingUp} from 'lucide-react';
+import {
+  Bell,
+  Compass,
+  Crosshair,
+  Database,
+  Globe2,
+  Shield,
+  Swords,
+  Terminal,
+  TrendingUp,
+} from 'lucide-react';
 import {cn} from '../lib/utils.js';
 import {formatBytes} from '../lib/format.js';
 
@@ -6,8 +16,10 @@ export const NAV_ITEMS = [
   {id: 'overview', label: '指挥总览', shortLabel: '总览', kbd: '1', icon: Crosshair},
   {id: 'alerts', label: '告警中心', shortLabel: '告警', kbd: '2', icon: Bell},
   {id: 'strategy', label: '战略透视', shortLabel: '战略', kbd: '3', icon: Swords},
-  {id: 'console', label: '实时终端', shortLabel: '终端', kbd: '4', icon: Terminal},
-  {id: 'trends', label: '趋势与系统', shortLabel: '趋势', kbd: '5', icon: TrendingUp},
+  {id: 'empire-map', label: '帝国大地图', shortLabel: '地图', kbd: '4', icon: Globe2},
+  {id: 'plan-sim', label: '房间规划', shortLabel: '规划', kbd: '5', icon: Compass},
+  {id: 'console', label: '实时终端', shortLabel: '终端', kbd: '6', icon: Terminal},
+  {id: 'trends', label: '趋势与系统', shortLabel: '趋势', kbd: '7', icon: TrendingUp},
 ];
 
 export function AppSidebar({
@@ -25,9 +37,9 @@ export function AppSidebar({
 
   return (
     <>
-      {/* Desktop Left Sidebar (224px) */}
-      <aside className="hidden w-56 shrink-0 flex-col border-r bg-sidebar px-2.5 py-3.5 select-none md:flex">
-        <div className="mb-2.5 flex items-center gap-2.5 border-b px-2 pb-3">
+      {/* Desktop Left Sidebar (224px, locked to viewport height) */}
+      <aside className="hidden md:flex md:h-screen md:overflow-hidden w-56 shrink-0 flex-col border-r bg-sidebar px-2.5 py-3 select-none">
+        <div className="mb-2.5 flex shrink-0 items-center gap-2.5 border-b px-2 pb-3">
           <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-sky-500 to-emerald-500 text-xs font-extrabold text-white shadow-sm shadow-sky-500/25">
             SC
           </div>
@@ -37,7 +49,7 @@ export function AppSidebar({
           </div>
         </div>
 
-        <nav className="flex flex-1 flex-col gap-1" aria-label="主导航">
+        <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto" aria-label="主导航">
           {NAV_ITEMS.map(({id, label, kbd, icon: Icon}) => {
             const active = activeView === id;
             return (
@@ -47,7 +59,7 @@ export function AppSidebar({
                 data-nav={id}
                 onClick={() => onSelectView(id)}
                 className={cn(
-                  'flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-xs font-medium transition-all',
+                  'flex w-full shrink-0 items-center justify-between rounded-lg border px-2.5 py-2 text-xs font-medium transition-all',
                   active
                     ? 'border-sky-500/25 bg-sky-500/12 text-sky-400'
                     : 'border-transparent text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -78,7 +90,7 @@ export function AppSidebar({
           })}
         </nav>
 
-        <div className="mt-auto space-y-2 border-t pt-3 text-[11px]">
+        <div className="mt-auto shrink-0 space-y-1.5 border-t pt-2.5 text-[11px]">
           <div className="flex items-center justify-between rounded-lg border bg-secondary px-2.5 py-1.5 text-muted-foreground">
             <span className="flex items-center gap-1.5">
               <span
@@ -116,7 +128,7 @@ export function AppSidebar({
 
       {/* Mobile Bottom Navigation Bar */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t bg-sidebar/95 px-1 py-1 backdrop-blur md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between border-t bg-sidebar/95 px-0.5 py-1 backdrop-blur md:hidden"
         aria-label="移动端主导航"
       >
         {NAV_ITEMS.map(({id, shortLabel, icon: Icon}) => {
@@ -128,14 +140,14 @@ export function AppSidebar({
               data-mobile-nav={id}
               onClick={() => onSelectView(id)}
               className={cn(
-                'relative flex flex-1 flex-col items-center gap-0.5 rounded-md py-1 text-[10px] font-medium transition-colors',
+                'relative flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-md px-0.5 py-1 text-[10px] font-medium transition-colors',
                 active ? 'text-sky-400' : 'text-muted-foreground',
               )}
             >
-              <Icon className="size-4" />
-              <span>{shortLabel}</span>
+              <Icon className="size-3.5 shrink-0" />
+              <span className="max-w-full truncate">{shortLabel}</span>
               {id === 'alerts' && unackedTotal > 0 && (
-                <span className="absolute right-2 top-0.5 rounded-full bg-rose-500 px-1 font-mono text-[9px] font-bold text-white">
+                <span className="absolute right-1 top-0.5 rounded-full bg-rose-500 px-1 font-mono text-[9px] font-bold leading-tight text-white">
                   {unackedTotal}
                 </span>
               )}

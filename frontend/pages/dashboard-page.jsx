@@ -4,6 +4,8 @@ import {Topbar} from '../components/topbar.jsx';
 import {OverviewView} from '../components/overview-view.jsx';
 import {AlertsView} from '../components/alerts-view.jsx';
 import {StrategyView} from '../components/strategy-view.jsx';
+import {EmpireMapView} from '../components/empire-map-view.jsx';
+import {PlanSimView} from '../components/plan-sim-view.jsx';
 import {ConsoleView} from '../components/console-view.jsx';
 import {TrendsView} from '../components/trends-view.jsx';
 import {RoomDetailDrawer} from '../components/room-detail-drawer.jsx';
@@ -11,6 +13,7 @@ import {CommandPalette} from '../components/command-palette.jsx';
 import {useDashboard} from '../hooks/use-dashboard.js';
 import {useAlerts, useConsoleLogs, useHeartbeats, useHubStream, useSystemStatus} from '../hooks/use-hub.js';
 import {getActiveShards} from '../lib/selectors.js';
+import {cn} from '../lib/utils.js';
 
 function readInitialRoute() {
   const params = new URLSearchParams(window.location.search);
@@ -28,9 +31,16 @@ export function DashboardPage() {
   const [selectedShard, setSelectedShard] = useState(initial.shard);
   const [theme, setTheme] = useState('dark');
   const [cmdOpen, setCmdOpen] = useState(false);
+
+  const hasInitialValidRoom = Boolean(initial.room && /^[EW]\d+[NS]\d+$/.test(initial.room));
   const [drawerSelection, setDrawerSelection] = useState(
-    initial.room && /^[EW]\d+[NS]\d+$/.test(initial.room)
+    hasInitialValidRoom && initial.validView !== 'plan-sim'
       ? {name: initial.room, shard: initial.shard !== 'all' ? initial.shard : undefined}
+      : null,
+  );
+  const [pendingPlanTarget, setPendingPlanTarget] = useState(
+    hasInitialValidRoom && initial.validView === 'plan-sim'
+      ? {room: initial.room, shard: initial.shard !== 'all' ? initial.shard : 'shard2', nonce: 1}
       : null,
   );
 
@@ -87,7 +97,7 @@ export function DashboardPage() {
     onLog: handleStreamLog,
   });
 
-  // Global keyboard shortcuts: Cmd/Ctrl+K and 1-5 view switching
+  // Global keyboard shortcuts: Cmd/Ctrl+K and 1-7 view switching
   useEffect(() => {
     function handleKeyDown(e) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -99,7 +109,7 @@ export function DashboardPage() {
       const editable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable;
       if (editable || cmdOpen) return;
 
-      if (['1', '2', '3', '4', '5'].includes(e.key)) {
+      if (['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
         const target = NAV_ITEMS[Number(e.key) - 1];
         if (target) {
           e.preventDefault();
@@ -118,6 +128,20 @@ export function DashboardPage() {
     });
   }, [selectedShard, config?.defaultShard]);
 
+  const handleOpenPlanSim = useCallback((name, shard) => {
+    const resolvedShard = shard || (selectedShard !== 'all' ? selectedShard : config?.defaultShard) || 'shard2';
+    setPendingPlanTarget({
+      room: String(name || '').trim().toUpperCase(),
+      shard: resolvedShard,
+      nonce: Date.now() + Math.random(),
+    });
+    setActiveView('plan-sim');
+  }, [selectedShard, config?.defaultShard]);
+
+  const handleClearPendingPlanTarget = useCallback(() => {
+    setPendingPlanTarget(null);
+  }, []);
+
   const handleRefreshAll = useCallback(() => {
     void refresh();
     void heartbeats.refresh();
@@ -125,8 +149,10 @@ export function DashboardPage() {
     void systemStatus.refresh();
   }, [refresh, heartbeats.refresh, alertsState.refresh, systemStatus.refresh]);
 
+  const isFullCanvasView = activeView === 'empire-map';
+
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
+    <div className="flex min-h-screen bg-background text-foreground md:h-screen md:overflow-hidden">
       <AppSidebar
         activeView={activeView}
         onSelectView={setActiveView}
@@ -137,7 +163,7 @@ export function DashboardPage() {
         storageStats={systemStatus.status?.storage}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col md:h-screen md:overflow-hidden">
         <Topbar
           shards={shards}
           selectedShard={selectedShard}
@@ -154,7 +180,14 @@ export function DashboardPage() {
           onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
         />
 
-        <main className="flex-1 px-4 py-4 pb-20 md:px-6 md:pb-8">
+        <main
+          className={cn(
+            'min-h-0 flex-1',
+            isFullCanvasView
+              ? 'flex flex-col overflow-hidden p-2.5 pb-16 md:p-3 md:pb-3'
+              : 'px-4 py-4 pb-20 md:overflow-y-auto md:px-6 md:pb-8',
+          )}
+        >
           {activeView === 'overview' && (
             <OverviewView
               overview={overview}
@@ -188,6 +221,25 @@ export function DashboardPage() {
             />
           )}
 
+          {activeView === 'empire-map' && (
+            <EmpireMapView
+              initialShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
+              availableShards={shards}
+              onOpenPlanSim={handleOpenPlanSim}
+              onOpenRoom={handleOpenRoom}
+            />
+          )}
+
+          {activeView === 'plan-sim' && (
+            <PlanSimView
+              rooms={overview?.rooms || []}
+              shards={shards}
+              defaultShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
+              pendingTarget={pendingPlanTarget}
+              onClearPendingTarget={handleClearPendingPlanTarget}
+            />
+          )}
+
           {activeView === 'console' && (
             <ConsoleView
               shards={shards}
@@ -218,6 +270,7 @@ export function DashboardPage() {
         selection={drawerSelection}
         onClose={() => setDrawerSelection(null)}
         onAckAlert={() => alertsState.refresh()}
+        onOpenPlanSim={handleOpenPlanSim}
       />
 
       <CommandPalette
@@ -226,6 +279,7 @@ export function DashboardPage() {
         rooms={overview?.rooms || []}
         shards={shards}
         onSelectRoom={handleOpenRoom}
+        onOpenPlanSim={handleOpenPlanSim}
         onSelectView={setActiveView}
         onSelectShard={setSelectedShard}
         onRefresh={handleRefreshAll}

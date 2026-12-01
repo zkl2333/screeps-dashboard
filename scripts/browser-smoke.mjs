@@ -13,60 +13,107 @@ import {OutboxIngestor} from '../src/outbox-ingestor.js';
 import {createHttpServer, createSseHub} from '../src/http-server.js';
 import {loadHubConfig, toPublicHubConfig} from '../src/config.js';
 import {summarizeRoom} from '../src/room-summary.js';
+import {EmpireMapService} from '../src/empire-map/service.js';
+import {encodeTerrainToPng} from '../src/empire-map/terrain-png.js';
+import {PlanSimService} from '../src/planner/service.js';
+import {encodeTerrainGrid} from '../src/planner/fixture.js';
+import {installScreepsRuntimeShim} from '../src/planner/runtime-shim.js';
 
-const artifactDir = process.env.SMOKE_ARTIFACT_DIR || 'artifacts';
+const artifactDir =
+  process.env.SMOKE_ARTIFACT_DIR
+  || process.env.CANVAS_TASK_ARTIFACTS
+  || process.env.TSPACE_ARTIFACT_DIR
+  || 'artifacts';
 await mkdir(artifactDir, {recursive: true});
+
+// Load real Screeps terrain & room fixture from compiled planner bundle
+installScreepsRuntimeShim({shardName: 'shard2', buildTarget: 'official'});
+const officialBundle = await import('../src/planner/bundles/official.mjs');
+const builtinFixture = officialBundle.w3n16StripmineFixture;
+const REAL_TERRAIN = typeof builtinFixture.terrain === 'string'
+  ? builtinFixture.terrain
+  : encodeTerrainGrid(builtinFixture.terrainGrid);
 
 const USER_ID = 'smoke-user-1';
 const NOW = Date.now();
-const MOCK_ROOMS = {
-  shard2: {
-    E43N29: [
-      {type: 'controller', user: USER_ID, level: 8, progress: 0, downgradeTime: 78_517_000, safeMode: 0, safeModeAvailable: 3},
-      {type: 'spawn', user: USER_ID, name: 'Spawn1', store: {energy: 300}, storeCapacityResource: {energy: 300}, spawning: {name: 'T_14', spawnTime: 78_497_230}},
-      {type: 'extension', user: USER_ID, store: {energy: 50}, storeCapacityResource: {energy: 50}},
-      {type: 'storage', user: USER_ID, store: {energy: 145_000, L: 36_241, XKHO2: 12_400}},
-      {type: 'terminal', user: USER_ID, store: {energy: 42_000, H: 8_200, O: 5_400}},
-      {type: 'tower', user: USER_ID, store: {energy: 900}, storeCapacityResource: {energy: 1000}},
-      {type: 'rampart', user: USER_ID, hits: 4_500_000},
-      {type: 'constructedWall', user: USER_ID, hits: 3_200_000},
-      {type: 'mineral', mineralType: 'L', mineralAmount: 54_000},
-      {type: 'lab', user: USER_ID, mineralType: 'XKHO2', mineralAmount: 2400, store: {energy: 2000}, cooldown: 0},
-      {type: 'lab', user: USER_ID, mineralType: 'X', mineralAmount: 1800, store: {energy: 2000}, cooldown: 2},
-      {type: 'nuker', user: USER_ID, store: {energy: 300_000, G: 5_000}, cooldown: 0},
-      {type: 'factory', user: USER_ID, level: 2, cooldown: 0},
-      {type: 'creep', user: USER_ID, name: 'C_1'},
-      {type: 'source'},
-      {type: 'source'},
-    ],
-    E44N28: [
-      {type: 'controller', user: USER_ID, level: 7, progress: 2_500_000, downgradeTime: 78_510_000, safeModeAvailable: 2},
-      {type: 'spawn', user: USER_ID, name: 'Spawn1', store: {energy: 250}, storeCapacityResource: {energy: 300}},
-      {type: 'storage', user: USER_ID, store: {energy: 82_000, K: 24_000}},
-      {type: 'tower', user: USER_ID, store: {energy: 650}, storeCapacityResource: {energy: 1000}},
-      {type: 'rampart', user: USER_ID, hits: 1_200_000},
-      {type: 'mineral', mineralType: 'K', mineralAmount: 65_000},
-      {type: 'creep', user: USER_ID, name: 'C_2'},
-      {type: 'source'},
-    ],
-  },
-  shardX: {
-    E49N32: [
-      {type: 'controller', user: USER_ID, level: 6, progress: 840_000, downgradeTime: 8_785_100, safeModeAvailable: 1},
-      {type: 'spawn', user: USER_ID, name: 'Spawn1', store: {energy: 300}, storeCapacityResource: {energy: 300}},
-      {type: 'storage', user: USER_ID, store: {energy: 22_000, H: 1_200, OH: 3_500}},
-      {type: 'tower', user: USER_ID, store: {energy: 180}, storeCapacityResource: {energy: 1000}},
-      {type: 'rampart', user: USER_ID, hits: 320_000},
-      {type: 'nuke', landTime: 8_783_200},
-      {type: 'creep', user: USER_ID, name: 'Guard_1'},
-      {type: 'creep', user: 'invader', body: [{type: 'attack', hits: 100}, {type: 'ranged_attack', hits: 100}, {type: 'heal', hits: 100}]},
-      {type: 'mineral', mineralType: 'H', mineralAmount: 31_000},
-      {type: 'source'},
-    ],
-  },
-};
-
 const SHARD_TIMES = {shard2: 78_497_170, shardX: 8_781_905};
+
+function makeOwnedRoomObjects(roomName, {rcl = 8, mineralType = 'L', hostile = false, nuke = false, spawnX = 25, spawnY = 25} = {}) {
+  const objects = [
+    {_id: `${roomName}-c`, type: 'controller', user: USER_ID, x: builtinFixture.controller.x, y: builtinFixture.controller.y, level: rcl, progress: rcl < 8 ? 1_250_000 : 0, downgradeTime: 78_517_000, safeMode: 0, safeModeAvailable: 3},
+    {_id: `${roomName}-sp1`, type: 'spawn', user: USER_ID, name: 'Spawn1', x: spawnX, y: spawnY, store: {energy: 300}, storeCapacityResource: {energy: 300}, spawning: {name: 'T_14', spawnTime: 78_497_230}},
+    {type: 'extension', user: USER_ID, x: spawnX + 1, y: spawnY, store: {energy: 50}, storeCapacityResource: {energy: 50}},
+    {type: 'extension', user: USER_ID, x: spawnX - 1, y: spawnY, store: {energy: 50}, storeCapacityResource: {energy: 50}},
+    {type: 'storage', user: USER_ID, x: spawnX, y: spawnY + 2, store: {energy: 145_000, [mineralType]: 36_241, XKHO2: 12_400}},
+    {type: 'terminal', user: USER_ID, x: spawnX + 2, y: spawnY + 2, store: {energy: 42_000, H: 8_200, O: 5_400}},
+    {type: 'tower', user: USER_ID, x: spawnX - 2, y: spawnY - 2, store: {energy: 900}, storeCapacityResource: {energy: 1000}},
+    {type: 'rampart', user: USER_ID, x: spawnX - 3, y: spawnY - 3, hits: 4_500_000},
+    {type: 'rampart', user: USER_ID, x: spawnX + 3, y: spawnY - 3, hits: 4_500_000},
+    {type: 'constructedWall', user: USER_ID, x: spawnX - 3, y: spawnY - 2, hits: 3_200_000},
+    {type: 'road', x: spawnX, y: spawnY + 1},
+    {type: 'lab', user: USER_ID, x: spawnX - 1, y: spawnY + 3, mineralType: 'XKHO2', mineralAmount: 2400, store: {energy: 2000}, cooldown: 0},
+    {type: 'nuker', user: USER_ID, x: spawnX + 3, y: spawnY + 1, store: {energy: 300_000, G: 5_000}, cooldown: 0},
+    {type: 'factory', user: USER_ID, x: spawnX + 1, y: spawnY + 2, level: 2, cooldown: 0},
+    {type: 'creep', user: USER_ID, name: 'C_1', x: spawnX + 1, y: spawnY + 1},
+    ...builtinFixture.sources.map((s, idx) => ({_id: `${roomName}-src-${idx}`, type: 'source', x: s.x, y: s.y})),
+    ...builtinFixture.minerals.map((m, idx) => ({
+      _id: `${roomName}-min-${idx}`,
+      type: 'mineral',
+      mineralType,
+      mineralAmount: 54_000,
+      x: m.x,
+      y: m.y,
+    })),
+  ];
+  if (hostile) {
+    objects.push({
+      type: 'creep',
+      user: 'invader',
+      x: 12,
+      y: 12,
+      body: [{type: 'attack', hits: 100}, {type: 'ranged_attack', hits: 100}, {type: 'heal', hits: 100}],
+    });
+  }
+  if (nuke) {
+    objects.push({type: 'nuke', x: spawnX, y: spawnY, landTime: SHARD_TIMES.shardX + 1300});
+  }
+  return objects;
+}
+
+// Seed 18 rooms so desktop 1440x900 <main> overflows vertically >= 500px and is scrollable!
+const ROOM_SPECS = [
+  {name: 'E43N29', shard: 'shard2', rcl: 8, mineralType: 'L'},
+  {name: 'E44N28', shard: 'shard2', rcl: 7, mineralType: 'K'},
+  {name: 'E49N32', shard: 'shardX', rcl: 6, mineralType: 'H', hostile: true, nuke: true},
+  {name: 'E41N29', shard: 'shard2', rcl: 8, mineralType: 'O'},
+  {name: 'E42N27', shard: 'shard2', rcl: 8, mineralType: 'U'},
+  {name: 'E45N29', shard: 'shard2', rcl: 8, mineralType: 'Z'},
+  {name: 'E46N28', shard: 'shard2', rcl: 7, mineralType: 'X'},
+  {name: 'E47N29', shard: 'shard2', rcl: 8, mineralType: 'H'},
+  {name: 'E48N30', shard: 'shardX', rcl: 7, mineralType: 'L'},
+  {name: 'E47N31', shard: 'shardX', rcl: 8, mineralType: 'O'},
+  {name: 'E46N32', shard: 'shardX', rcl: 6, mineralType: 'U'},
+  {name: 'E45N30', shard: 'shard2', rcl: 8, mineralType: 'K'},
+  {name: 'E41N28', shard: 'shard2', rcl: 8, mineralType: 'Z'},
+  {name: 'E42N28', shard: 'shard2', rcl: 8, mineralType: 'X'},
+  {name: 'E44N27', shard: 'shard2', rcl: 7, mineralType: 'L'},
+  {name: 'E45N27', shard: 'shard2', rcl: 8, mineralType: 'O'},
+  {name: 'E46N27', shard: 'shard2', rcl: 8, mineralType: 'U'},
+  {name: 'E47N27', shard: 'shardX', rcl: 7, mineralType: 'K'},
+];
+
+const ROOM_OBJECTS_MAP = new Map();
+const overviewRooms = ROOM_SPECS.map((spec, idx) => {
+  const spawnX = 22 + (idx % 5);
+  const spawnY = 22 + Math.floor(idx / 5);
+  const objects = makeOwnedRoomObjects(spec.name, {...spec, spawnX, spawnY});
+  ROOM_OBJECTS_MAP.set(`${spec.shard}/${spec.name}`, objects);
+  return {
+    ...summarizeRoom(spec.name, objects, USER_ID, SHARD_TIMES[spec.shard] || SHARD_TIMES.shard2),
+    shard: spec.shard,
+    officialStats: {energyHarvested: 42_000 - idx * 1200, energyControl: 18_000, energyConstruction: 4_500},
+  };
+});
 
 const tempDir = mkdtempSync(join(tmpdir(), 'screeps-ui-smoke-'));
 const dbPath = join(tempDir, 'dashboard.sqlite');
@@ -99,7 +146,6 @@ const ingestor = new OutboxIngestor({
   onAlert: event => sseHub.broadcast('alert', event),
 });
 
-// Seed initial SQLite snapshots, heartbeats, metrics, logs, alerts
 const overviewFixture = {
   account: {id: USER_ID, username: 'smokeCommander', gcl: 11_140_000, power: 12_500, money: 599_100_000, cpu: 110},
   shards: ['shard2', 'shardX'],
@@ -107,23 +153,7 @@ const overviewFixture = {
   shardTimes: SHARD_TIMES,
   defaultShard: 'shard2',
   collectedAt: new Date(NOW).toISOString(),
-  rooms: [
-    {
-      ...summarizeRoom('E43N29', MOCK_ROOMS.shard2.E43N29, USER_ID, SHARD_TIMES.shard2),
-      shard: 'shard2',
-      officialStats: {energyHarvested: 42_000, energyControl: 18_000, energyConstruction: 4_500},
-    },
-    {
-      ...summarizeRoom('E44N28', MOCK_ROOMS.shard2.E44N28, USER_ID, SHARD_TIMES.shard2),
-      shard: 'shard2',
-      officialStats: {energyHarvested: 28_000, energyControl: 12_000},
-    },
-    {
-      ...summarizeRoom('E49N32', MOCK_ROOMS.shardX.E49N32, USER_ID, SHARD_TIMES.shardX),
-      shard: 'shardX',
-      officialStats: {energyHarvested: 19_000, energyConstruction: 6_200},
-    },
-  ],
+  rooms: overviewRooms,
 };
 
 for (let i = 5; i >= 0; i--) {
@@ -193,12 +223,111 @@ const dashboard = {
       || overviewFixture.rooms.find(r => r.name === name);
     if (found) return found;
     return {
-      ...summarizeRoom(name, [{type: 'controller', level: 0}, {type: 'source'}], USER_ID, SHARD_TIMES[shard] || 0),
+      ...summarizeRoom(name, makeOwnedRoomObjects(name, {rcl: 0}), USER_ID, SHARD_TIMES[shard] || 0),
       shard,
       officialStats: {},
     };
   },
+  getRoomTerrain: async (roomName, shard = 'shard2') => {
+    snapshotStore.saveRoomTerrain(shard, roomName, REAL_TERRAIN);
+    return {shard, room: roomName, terrain: REAL_TERRAIN, cached: false};
+  },
 };
+
+const empireMap = new EmpireMapService({
+  defaultShard: 'shard2',
+  store: snapshotStore,
+  fetchSnapshot: async shard => ({
+    version: 1,
+    shard,
+    fetchedAt: new Date(NOW).toISOString(),
+    gameTime: SHARD_TIMES[shard] || SHARD_TIMES.shard2,
+    username: 'smokeCommander',
+    userId: USER_ID,
+    availableShards: ['shard2', 'shardX', 'shardSeason'],
+    ownedRooms: ['E43N29', 'E44N28'],
+    memory: {
+      strategy: {
+        remoteHarvesting: {
+          rooms: ['E43N28', 'E44N29'],
+          candidateEconomics: {
+            E43N28: {netValuePerTick: 14.5, score: 120},
+            E44N29: {netValuePerTick: 11.2, score: 98},
+          },
+        },
+        roomList: {
+          E43N28: {origin: 'E43N29', range: 1},
+          E44N29: {origin: 'E44N28', range: 1},
+          E42N29: {origin: 'E43N29', range: 1, expansionScore: 84.5},
+          E45N28: {origin: 'E44N28', range: 1, expansionScore: 72.1},
+        },
+        expand: {
+          currentTarget: {roomName: 'E42N29', spawnRoom: 'E43N29', supportingRooms: ['E44N28']},
+        },
+        enemySquads: {
+          sq1: {id: 'sq1', roomName: 'E43N28', owner: 'Invader', damage: 450, heal: 200, lastSeen: SHARD_TIMES.shard2},
+        },
+        power: {
+          rooms: {E40N30: {amount: 4500, hits: 1_200_000, decays: SHARD_TIMES.shard2 + 3000, isActive: true, freeTiles: 3}},
+        },
+      },
+      rooms: {},
+      missions: {},
+      assault: {plans: [], history: []},
+      squads: {},
+      tradeRoutes: [],
+      requests: {trade: {}, defense: {}},
+      operations: {},
+      nav: {rooms: {}},
+    },
+    mapStats: {
+      stats: {
+        E43N29: {own: {user: USER_ID, level: 8}, minerals0: {type: 'L', density: 3}, status: 'normal'},
+        E44N28: {own: {user: USER_ID, level: 7}, minerals0: {type: 'K', density: 2}, status: 'normal'},
+        E42N29: {minerals0: {type: 'O', density: 3}, status: 'normal'},
+        E45N28: {minerals0: {type: 'X', density: 2}, status: 'normal'},
+        E41N29: {own: {user: 'enemy1', level: 8}, minerals0: {type: 'U', density: 3}, status: 'normal'},
+      },
+      users: {
+        [USER_ID]: {username: 'smokeCommander'},
+        enemy1: {username: 'HostileBot'},
+      },
+    },
+  }),
+  fetchTerrainTile: async () => encodeTerrainToPng(REAL_TERRAIN),
+  fetchRoomDetail: async ({shard, roomName}) => ({
+    roomName,
+    shard,
+    fetchedAt: new Date(NOW).toISOString(),
+    terrain: REAL_TERRAIN,
+    objects: [
+      {x: 25, y: 25, type: 'spawn', own: true},
+      {x: 22, y: 22, type: 'tower', own: true},
+      {x: 25, y: 27, type: 'storage', own: true},
+      {x: builtinFixture.controller.x, y: builtinFixture.controller.y, type: 'controller', own: true},
+      ...builtinFixture.sources.map(s => ({x: s.x, y: s.y, type: 'source'})),
+    ],
+    stats: {spawns: 1, towers: 1, sources: builtinFixture.sources.length, ramparts: 4, walls: 2, hasStorage: true},
+  }),
+});
+
+// Real PlanSimService running real RoomPlanGenerator in worker_threads!
+const planSim = new PlanSimService({
+  defaultShard: 'shard2',
+  store: snapshotStore,
+  api: {
+    async get(endpoint, query) {
+      if (endpoint === '/api/game/room-terrain') {
+        return {ok: 1, terrain: [{terrain: REAL_TERRAIN}]};
+      }
+      if (endpoint === '/api/game/room-objects') {
+        const objects = ROOM_OBJECTS_MAP.get(`${query.shard}/${query.room}`) || makeOwnedRoomObjects(query.room);
+        return {ok: 1, objects};
+      }
+      throw new Error(`Unexpected mock API call: ${endpoint}`);
+    },
+  },
+});
 
 const httpServer = createHttpServer({
   publicDir: new URL('../dist/frontend/', import.meta.url),
@@ -208,6 +337,8 @@ const httpServer = createHttpServer({
   store: snapshotStore,
   alertStore,
   notifier,
+  empireMap,
+  planSim,
   getWsStatus: () => ({
     enabled: true,
     connected: true,
@@ -248,6 +379,8 @@ async function launchBrowser() {
 
 const browser = await launchBrowser();
 const errors = [];
+const terrainRequests = [];
+const planSimRequests = [];
 
 try {
   // ========== 1. Desktop (1440x900) Full Flow ==========
@@ -256,30 +389,87 @@ try {
     if (msg.type() === 'error') errors.push(`console: ${msg.text()}`);
   });
   page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+  page.on('response', res => {
+    if (res.url().includes('/api/rooms/') && res.url().includes('/terrain')) {
+      terrainRequests.push({url: res.url(), status: res.status()});
+    }
+    if (res.url().includes('/api/plan-sim')) {
+      planSimRequests.push({url: res.url(), status: res.status()});
+    }
+  });
 
   await page.goto(baseUrl, {waitUntil: 'networkidle', timeout: 60_000});
 
-  // Assert no Hivemind branding anywhere in rendered DOM
   const initialBodyText = await page.locator('body').textContent();
   assert.equal(/hivemind/i.test(initialBodyText || ''), false, 'UI must not contain Hivemind');
   assert.match(await page.title(), /帝国指挥台/);
 
-  // View 1: Overview
+  // View 1: Overview + 18 rooms + Real Terrain + Fixed Sidebar Scroll Hard Assertion
   await page.locator('[data-room-card="shard2:E43N29"]').waitFor({timeout: 15_000});
-  assert.equal(await page.locator('[data-room-card]').count(), 3);
+  assert.equal(await page.locator('[data-room-card]').count(), 18);
+  await page.locator('[data-room-card="shard2:E43N29"] [data-terrain-ready="true"]').waitFor({timeout: 10_000});
+  assert.ok(terrainRequests.some(r => r.status === 200), 'Terrain API must return 200');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
-  await page.screenshot({path: join(artifactDir, 'smoke-overview.png'), fullPage: true});
 
-  // Open RoomDetailDrawer by clicking room card and switch all 3 drawer tabs
+  // Verify thumbnail canvas has non-uniform drawn pixels (real terrain + structures)
+  const thumbVariance = await page.evaluate(() => {
+    const canvas = document.querySelector('[data-room-card="shard2:E43N29"] canvas');
+    const ctx = canvas.getContext('2d');
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    const colors = new Set();
+    for (let i = 0; i < data.length; i += 40) {
+      colors.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+      if (colors.size >= 4) return colors.size;
+    }
+    return colors.size;
+  });
+  assert.ok(thumbVariance >= 3, `Expected real terrain & building colors in thumbnail canvas, got ${thumbVariance}`);
+
+  // Hard assertion: Sidebar locked at 900px and does NOT move when <main> scrolls 500px!
+  const scrollMetrics = await page.evaluate(async () => {
+    const aside = document.querySelector('aside');
+    const main = document.querySelector('main');
+    const bottomBlock = aside.lastElementChild;
+    const asideBefore = aside.getBoundingClientRect();
+    const bottomBefore = bottomBlock.getBoundingClientRect();
+    const mainScrollable = main.scrollHeight > main.clientHeight;
+    main.scrollTop = 500;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const asideAfter = aside.getBoundingClientRect();
+    const bottomAfter = bottomBlock.getBoundingClientRect();
+    return {
+      mainScrollable,
+      mainScrollTop: main.scrollTop,
+      asideHeight: Math.round(asideBefore.height),
+      asideTopDelta: Math.round(asideAfter.top - asideBefore.top),
+      asideBottomDelta: Math.round(asideAfter.bottom - asideBefore.bottom),
+      bottomTopDelta: Math.round(bottomAfter.top - bottomBefore.top),
+      bottomBottomDelta: Math.round(bottomAfter.bottom - bottomBefore.bottom),
+    };
+  });
+  assert.equal(scrollMetrics.mainScrollable, true, 'main must be scrollable with 18 rooms');
+  assert.equal(scrollMetrics.mainScrollTop, 500, `main.scrollTop should equal 500, got ${scrollMetrics.mainScrollTop}`);
+  assert.equal(scrollMetrics.asideHeight, 900, `aside height must equal 900, got ${scrollMetrics.asideHeight}`);
+  assert.equal(scrollMetrics.asideTopDelta, 0, 'aside top must not move on scroll');
+  assert.equal(scrollMetrics.asideBottomDelta, 0, 'aside bottom must not move on scroll');
+  assert.equal(scrollMetrics.bottomTopDelta, 0, 'sidebar bottom status top must not move on scroll');
+  assert.equal(scrollMetrics.bottomBottomDelta, 0, 'sidebar bottom status bottom must not move on scroll');
+  await page.screenshot({path: join(artifactDir, 'v3-overview-scrolled.png')});
+
+  // Open RoomDetailDrawer and verify interactive 50x50 real map + hover probe
+  await page.evaluate(() => { document.querySelector('main').scrollTop = 0; });
   await page.locator('[data-room-card="shard2:E43N29"]').click();
   await page.waitForSelector('[role="dialog"]', {timeout: 10_000});
-  await page.getByText('防线与防御设施').waitFor({timeout: 10_000});
+  await page.locator('[data-interactive-map="true"][data-terrain-ready="true"]').waitFor({timeout: 10_000});
+  const mapBox = await page.locator('[data-interactive-map="true"] canvas').boundingBox();
+  await page.mouse.move(mapBox.x + mapBox.width * 0.45, mapBox.y + mapBox.height * 0.45);
+  await page.getByText(/\(\d+, \d+\)/).waitFor({timeout: 5_000});
+  await page.screenshot({path: join(artifactDir, 'v3-drawer-realmap.png')});
+
   await page.locator('[data-drawer-tab="resources"]').click();
   await page.getByText('仓库与终端完整资源清单').waitFor({timeout: 10_000});
   await page.locator('[data-drawer-tab="trends"]').click();
   await page.getByText('近期能量储备曲线').waitFor({timeout: 10_000});
-  await page.waitForTimeout(200);
-  await page.screenshot({path: join(artifactDir, 'smoke-drawer.png'), fullPage: true});
   await page.keyboard.press('Escape');
   await page.waitForSelector('[role="dialog"]', {state: 'detached', timeout: 10_000});
 
@@ -292,11 +482,9 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForSelector('[role="dialog"]', {state: 'detached', timeout: 10_000});
 
-  // View 2: Alerts Center (Ack, Mute create & delete, Test Push, Live SSE Alert)
+  // View 2: Alerts Center
   await page.locator('[data-nav="alerts"]').click();
   await page.getByText('E49N32 检测到敌方部队与在途核弹').waitFor({timeout: 10_000});
-
-  // Live SSE Alert broadcast while on Alerts view
   await ingestor.ingestConsoleFrame({
     shard: 'shard2',
     gameTick: SHARD_TIMES.shard2 + 5,
@@ -306,23 +494,16 @@ try {
     receivedAt: new Date().toISOString(),
   });
   await page.getByText('SSE实时推送测试告警').waitFor({timeout: 10_000});
-
-  // Ack first alert
   await page.locator('[data-alert-id]').first().getByRole('button', {name: '确认'}).click();
   await page.locator('[data-alert-id]').first().getByText('已确认', {exact: true}).waitFor({timeout: 10_000});
-
-  // Create and delete a mute rule
   await page.locator('[data-alert-subtab="mutes"]').click();
   await page.getByPlaceholder('房间（如 E43N29）').fill('E44N28');
   await page.getByRole('button', {name: '添加静默规则'}).click();
   await page.locator('[data-mute-id]').first().waitFor({timeout: 10_000});
   await page.locator('[data-mute-id] button').first().click();
   await page.getByText('暂无静默规则').waitFor({timeout: 10_000});
-
-  // Test Push button
   await page.getByRole('button', {name: '测试推送'}).click();
   await page.getByText(/测试推送结果/).waitFor({timeout: 10_000});
-  await page.screenshot({path: join(artifactDir, 'smoke-alerts.png'), fullPage: true});
 
   // View 3: Strategy & Resources (4 sub-tabs)
   await page.locator('[data-nav="strategy"]').click();
@@ -333,10 +514,44 @@ try {
   await page.getByText('母巢孵化与房间经济统计').waitFor({timeout: 10_000});
   await page.locator('[data-strategy-tab="shards"]').click();
   await page.getByText('tick #78,497,170').waitFor({timeout: 10_000});
-  await page.waitForTimeout(200);
-  await page.screenshot({path: join(artifactDir, 'smoke-strategy.png'), fullPage: true});
 
-  // View 4: Live Console + SSE live log append
+  // View 4: Empire Map (Real Snapshot + Tile + Zoom + Layer Toggle + Jump to PlanSim)
+  await page.locator('[data-nav="empire-map"]').click();
+  await page.locator('[data-view="empire-map"]').waitFor({timeout: 10_000});
+  await page.locator('[data-empire-room-detail="E43N29"]').waitFor({timeout: 10_000});
+  const zoomBefore = await page.locator('[data-empire-zoom-label="true"]').textContent();
+  await page.locator('[data-empire-zoom="in"]').click();
+  const zoomAfter = await page.locator('[data-empire-zoom-label="true"]').textContent();
+  assert.notEqual(zoomBefore, zoomAfter, 'Empire map zoom must update scale label');
+  await page.locator('[data-empire-layer="resources"]').click();
+  await page.waitForTimeout(300);
+  await page.screenshot({path: join(artifactDir, 'v3-empire-map.png')});
+
+  // Click "在规划器中模拟此房" to jump to View 5 (Plan Sim) with real RoomPlanGenerator!
+  await page.locator('[data-empire-sim-room="E43N29"]').click();
+  await page.locator('[data-view="plan-sim"]').waitFor({timeout: 10_000});
+  await page.locator('[data-plan-winner-badge="true"]').waitFor({timeout: 30_000});
+  assert.ok(planSimRequests.some(r => r.status === 200), 'Real /api/plan-sim must succeed');
+
+  const varRowsCount = await page.locator('[data-plan-variation-row]').count();
+  assert.ok(varRowsCount >= 2, `Expected multiple candidate variations, got ${varRowsCount}`);
+
+  // Switch variation by clicking second row
+  await page.locator('[data-plan-variation-row]').nth(1).click();
+
+  // Click tile on plan-sim canvas to pin/lock it
+  const planCanvasBox = await page.locator('[data-plan-canvas="true"]').boundingBox();
+  await page.mouse.click(planCanvasBox.x + planCanvasBox.width * 0.5, planCanvasBox.y + planCanvasBox.height * 0.5);
+  await page.locator('[data-plan-unpin="true"]').waitFor({timeout: 5_000});
+
+  // Click "仅防线" preset and assert core checkbox unchecks while rampart stays checked
+  await page.locator('[data-plan-preset="defense"]').click();
+  assert.equal(await page.locator('[data-plan-layer="core"]').isChecked(), false);
+  assert.equal(await page.locator('[data-plan-layer="rampart"]').isChecked(), true);
+  await page.waitForTimeout(150);
+  await page.screenshot({path: join(artifactDir, 'v3-plan-sim.png')});
+
+  // View 6: Live Console + SSE live log append
   await page.locator('[data-nav="console"]').click();
   await page.getByText('只读观测终端').waitFor({timeout: 10_000});
   await page.getByText('守卫队压制敌方部队中').waitFor({timeout: 10_000});
@@ -347,18 +562,13 @@ try {
     receivedAt: new Date().toISOString(),
   });
   await page.getByText('SSE_LIVE_CONSOLE_PING_OK').waitFor({timeout: 10_000});
-  await page.waitForTimeout(200);
-  await page.screenshot({path: join(artifactDir, 'smoke-console.png'), fullPage: true});
 
-  // View 5: Trends & System (also test keyboard 1-5 view switching)
-  await page.keyboard.press('5');
+  // View 7: Trends & System (test keyboard '7' view switching)
+  await page.keyboard.press('7');
   await page.getByText('CPU 与 Bucket 历史趋势').waitFor({timeout: 10_000});
   await page.locator('[data-time-window="7d"]').click();
   await page.getByText('SQLite 存储引擎状态').waitFor({timeout: 10_000});
-  await page.waitForTimeout(200);
-  await page.screenshot({path: join(artifactDir, 'smoke-trends.png'), fullPage: true});
 
-  // Check zero Hivemind in final DOM text as well
   const finalBodyText = await page.locator('body').textContent();
   assert.equal(/hivemind/i.test(finalBodyText || ''), false, 'UI must not contain Hivemind');
   await page.close();
@@ -372,24 +582,27 @@ try {
 
   await mobile.goto(baseUrl, {waitUntil: 'networkidle', timeout: 60_000});
   await mobile.locator('[data-room-card="shard2:E43N29"]').waitFor({timeout: 15_000});
-  const mobileOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  assert.equal(mobileOverflow, 0, `Mobile horizontal overflow detected: ${mobileOverflow}`);
-  await mobile.screenshot({path: join(artifactDir, 'smoke-mobile.png'), fullPage: true});
-
-  await mobile.locator('[data-mobile-nav="strategy"]').click();
-  await mobile.getByText('全房防线对比表').waitFor({timeout: 10_000});
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+  await mobile.screenshot({path: join(artifactDir, 'v3-mobile.png')});
+
+  for (const navId of ['strategy', 'empire-map', 'plan-sim']) {
+    await mobile.locator(`[data-mobile-nav="${navId}"]`).click();
+    await mobile.waitForTimeout(150);
+    const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.equal(overflow, 0, `Mobile horizontal overflow on ${navId}: ${overflow}`);
+  }
   await mobile.close();
 
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({
     ok: true,
-    viewsChecked: 5,
-    drawerTabsChecked: 3,
-    cmdKChecked: true,
-    sseLiveAlertAndLogChecked: true,
-    muteCrudAndAckChecked: true,
+    viewsChecked: 7,
+    scrollMetrics,
+    terrainRequestsCount: terrainRequests.length,
+    planSimRequestsCount: planSimRequests.length,
+    planSimVariationsCount: varRowsCount,
     mobileOverflow: 0,
+    artifactDir,
     errors: [],
   }));
 } finally {
