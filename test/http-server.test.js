@@ -40,4 +40,6 @@ test('serves room detail and history for valid room names', async () => withServ
 test('rejects invalid room names and unsupported methods', async () => withServer(async base => {
   assert.equal((await fetch(`${base}/api/rooms/not-a-room`)).status, 400);
   assert.equal((await fetch(`${base}/api/overview`, {method: 'POST'})).status, 405);
+  assert.equal((await fetch(`${base}/api/alerts`, {method: 'POST'})).status, 405);
+  assert.equal((await fetch(`${base}/api/alerts/1/ack`, {method: 'GET'})).status, 405);
 }));

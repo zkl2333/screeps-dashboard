@@ -1,18 +1,20 @@
 # Screeps Dashboard
 
-通用、只读、自托管的 Screeps Web 看板。通过官方 Screeps HTTP API 获取账号、Shard、房间对象与官方统计，不依赖特定 Bot 或 Memory schema。
+单容器 + Node 24 原生 `node:sqlite` 的 Screeps 统一观测、通知与调试指挥台（一期）。对 Screeps 上游保持严格只读（HTTP 仅允许 `GET`，WebSocket 仅订阅只读 `console` / `cpu` 频道）。
 
-## MVP 功能
+## 一期核心能力
 
-- 账号 GCL、Power、Credits、Shard 和游戏 Tick
-- 自动发现所有 Shard 的自有房间
-- RCL、升级进度、能量、Creep、工地、敌对单位、Spawn 状态
-- Storage / Terminal 资源汇总
-- 官方 8 分钟房间统计
-- 任意公开房间查询
-- SQLite 本地历史采样与储备能量趋势图
-- 服务端持有 Token，浏览器永远不会收到凭据
-- API 客户端在代码层强制只允许 GET
+- **单库统一存储（SQLite WAL）**：同库保存 `room_snapshots`、`outbox_events`、`console_logs`、`shard_heartbeats`、`notification_deliveries`、`mute_rules` 与 `metrics_points`（7 天明细 + 过期归档清理），零外部时序库。
+- **实时快通道 + 兜底对账**：
+  - 主通道走 Screeps WebSocket `user:<id>/console` + `user:<id>/cpu`（0 次 Memory HTTP 配额）；
+  - 解析游戏内 `[HM_OUTBOX_V1]{...}` 协议行与控制台异常堆栈，发现 `(shard, seq)` 断号或 WS 断线超 5 分钟时触发防抖补拉；
+  - 正常态 `GET /api/user/memory?path=hivemind.outbox` 仅每 30 分钟巡检 1 次（每天约 144 次，仅占 1,440 次配额的 10%）。
+- **分片心跳看门狗**：融合 WS 帧与 `/api/game/time` 推进判定分片失联与恢复，防重复刷屏。
+- **可插拔通知路由与 Bark 秒级推送**：
+  - `critical`（P0）：立即推送，Bark `level=timeSensitive`（可配 `critical`），分组 `Screeps-紧急`，穿透普通静音；
+  - `warning`（P1）：立即推送 + 15 分钟同类 `(shard, room, dedupe_key)` 合并冷却，分组 `Screeps-警告`；
+  - `info` / `audit`：默认仅入库在告警中心查看，不打扰手机。
+- **统一指挥台 Web UI**：总览（分片心跳条 + 紧急告警横幅 + 实时 CPU 曲线 + 房间表）、告警与发件箱中心（筛选/标已读/临时静音/投递审计）、实时控制台与报错台（SSE 实时流）、系统状态与配额观测页。
 
 ## Docker Compose
 
@@ -31,9 +33,10 @@ configs:
     defaultShard: shard2
 ```
 
-启动：
+复制 `.env.example` 为 `.env` 并填写可选 Bark 凭据（也可通过只读挂载 `/run/secrets/notifier.yml` 注入）：
 
 ```bash
+cp .env.example .env
 docker compose up -d --build
 ```
 
@@ -46,10 +49,9 @@ docker compose up -d --build
 ```bash
 npm install
 npm test
+npm run build
 npm start
 ```
-
-默认读取项目根目录 `.screeps.yml`，监听 <http://localhost:3100>。
 
 ## 环境变量
 
@@ -62,41 +64,24 @@ npm start
 | `SCREEPS_PROFILE` | `default` | `configs` 配置名 |
 | `SCREEPS_SHARD` | profile 的 `defaultShard` | 默认查询 Shard |
 | `DATABASE_PATH` | `data/dashboard.sqlite` | SQLite 文件路径 |
+| `WS_ENABLED` | `true` | 是否开启 Screeps WebSocket 实时订阅 |
+| `WATCH_SHARDS` | 自动发现 | 逗号分隔的看门狗监控分片列表 |
+| `OUTBOX_POLL_INTERVAL_MS` | `1800000` | Memory 发件箱兜底对账周期（默认 30 分钟） |
+| `OUTBOX_DEGRADED_POLL_INTERVAL_MS` | `300000` | WS 断线降级轮询周期（默认 5 分钟） |
+| `OUTBOX_MIN_BACKFILL_INTERVAL_MS` | `300000` | seq 断号按需补拉最小间隔（默认 5 分钟） |
+| `WATCHDOG_STALL_MS` | `300000` | 分片心跳中断告警阈值（默认 5 分钟） |
+| `BARK_BASE_URL` | `https://api.day.app` | Bark 服务地址 |
+| `BARK_DEVICE_KEY` | 空 | Bark 设备 Key（可逗号分隔多个，或用 `BARK_KEYS_FILE` 注入） |
+| `BARK_ENDPOINT` | 空 | 完整 Bark URL（含 Key，可替代 `BARK_BASE_URL` + `BARK_DEVICE_KEY`） |
+| `BARK_CRITICAL_LEVEL` | `timeSensitive` | P0 Bark 级别（`timeSensitive` 或 `critical`） |
+| `DASHBOARD_PUBLIC_URL` | 空 | Bark 通知点击跳转指挥台的基准地址 |
+| `NOTIFY_DRY_RUN` | `false` | 设为 `true` 时仅入库演练、不外推 Bark |
 
 ## 安全边界
 
-- 后端只实现 GET 请求，拒绝 POST/PUT/PATCH/DELETE。
-- 不提供 Console、Memory 写入、Intent、市场操作或代码上传接口。
-- `.screeps.yml`、数据库和日志均被 Git/Docker build context 排除。
-- 建议使用仅包含所需读取权限的 Screeps Auth Token，并定期轮换。
-- 若将服务暴露到公网，请在反向代理层增加 HTTPS 和身份认证；MVP 本身默认面向可信局域网。
-
-## 技术栈
-
-- React 19 + Vite
-- Tailwind CSS 4
-- shadcn/ui 风格的本地组件：Radix UI、CVA、Lucide
-- Recharts
-- Node.js 24（原生 HTTP、Fetch、`node:sqlite`）
-- SQLite
-- Docker / Docker Compose
-
-## 前端结构
-
-```text
-frontend/
-├── components/
-│   ├── ui/             # shadcn 基础组件
-│   ├── rooms-table.jsx
-│   ├── room-detail.jsx
-│   ├── history-chart.jsx
-│   └── ...
-├── hooks/              # 数据读取 hooks
-├── lib/                # API、格式化与样式工具
-├── pages/              # 页面组合层
-├── app.jsx
-└── main.jsx
-```
+- `ScreepsApiClient` 在代码层强制仅允许 `GET` 请求；WebSocket 仅订阅只读频道。
+- 浏览器 API 永远不返回 Screeps Token、Bark Key 或完整推送 URL；审计表与状态接口仅保留 `***xxxx` 脱敏标识。
+- `POST /api/alerts/:id/ack`、`POST/DELETE /api/mutes`、`POST /api/notifications/test` 仅操作本地 SQLite 或本地 Bark 测试推送，绝不向 Screeps 上游发起写请求。
 
 ## License
 

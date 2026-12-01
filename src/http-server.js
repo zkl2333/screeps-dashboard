@@ -4,6 +4,7 @@ import {extname, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const ROOM_RE = /^[EW]\d+[NS]\d+$/;
+const MAX_BODY_BYTES = 64 * 1024;
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -18,18 +19,122 @@ function sendJson(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-export function createHttpServer({publicDir, publicConfig, dashboard, store, onOverview}) {
+function readJsonBody(request) {
+  return new Promise((resolveBody, rejectBody) => {
+    let size = 0;
+    const chunks = [];
+    request.on('data', chunk => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        const err = new Error('Request body too large');
+        err.statusCode = 413;
+        rejectBody(err);
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8').trim();
+      if (!text) return resolveBody({});
+      try {
+        resolveBody(JSON.parse(text));
+      } catch {
+        const err = new Error('Invalid JSON body');
+        err.statusCode = 400;
+        rejectBody(err);
+      }
+    });
+    request.on('error', rejectBody);
+  });
+}
+
+export function createSseHub() {
+  const clients = new Set();
+
+  function addClient(response, {shard = 'all'} = {}) {
+    const client = {response, shard};
+    clients.add(client);
+    const keepalive = setInterval(() => {
+      try {
+        response.write(': keepalive\n\n');
+      } catch {
+        cleanup();
+      }
+    }, 15_000);
+    keepalive.unref?.();
+
+    function cleanup() {
+      clearInterval(keepalive);
+      clients.delete(client);
+    }
+
+    response.on('close', cleanup);
+    response.on('error', cleanup);
+    return cleanup;
+  }
+
+  function broadcast(eventName, payload) {
+    const data = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const client of clients) {
+      if (client.shard !== 'all' && payload?.shard && client.shard !== payload.shard) continue;
+      try {
+        client.response.write(data);
+      } catch {
+        clients.delete(client);
+      }
+    }
+  }
+
+  function closeAll() {
+    for (const client of clients) {
+      try {
+        client.response.end();
+      } catch {
+        // ignore
+      }
+    }
+    clients.clear();
+  }
+
+  return {addClient, broadcast, closeAll, getClientCount: () => clients.size};
+}
+
+export function createHttpServer({
+  publicDir,
+  publicConfig,
+  publicHubConfig = null,
+  dashboard,
+  store,
+  alertStore = null,
+  notifier = null,
+  getWsStatus = null,
+  getPollerStatus = null,
+  getSamplerStatus = null,
+  sseHub = createSseHub(),
+  onOverview,
+}) {
   const root = resolve(fileURLToPath(publicDir));
   let cache;
 
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
     try {
-      if (request.method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
+      const method = request.method || 'GET';
       const url = new URL(request.url, 'http://localhost');
+      const path = url.pathname;
 
-      if (url.pathname === '/api/health') return sendJson(response, 200, {ok: true});
-      if (url.pathname === '/api/config') return sendJson(response, 200, publicConfig);
-      if (url.pathname === '/api/overview') {
+      if (path === '/api/health') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
+        return sendJson(response, 200, {ok: true});
+      }
+
+      if (path === '/api/config') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
+        return sendJson(response, 200, publicConfig);
+      }
+
+      if (path === '/api/overview') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
         if (!cache || Date.now() - cache.time > 15_000) {
           const value = await dashboard.collectOverview();
           cache = {time: Date.now(), value};
@@ -38,23 +143,188 @@ export function createHttpServer({publicDir, publicConfig, dashboard, store, onO
         return sendJson(response, 200, cache.value);
       }
 
-      const historyMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)\/history$/);
+      const historyMatch = path.match(/^\/api\/rooms\/([^/]+)\/history$/);
       if (historyMatch) {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
         const roomName = decodeURIComponent(historyMatch[1]);
         if (!ROOM_RE.test(roomName)) return sendJson(response, 400, {error: 'Invalid room name'});
         const shard = url.searchParams.get('shard') || publicConfig.defaultShard;
         return sendJson(response, 200, store.getRoomHistory(roomName, shard, url.searchParams.get('limit')));
       }
 
-      const roomMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)$/);
+      const roomMatch = path.match(/^\/api\/rooms\/([^/]+)$/);
       if (roomMatch) {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
         const roomName = decodeURIComponent(roomMatch[1]);
         if (!ROOM_RE.test(roomName)) return sendJson(response, 400, {error: 'Invalid room name'});
         const shard = url.searchParams.get('shard') || publicConfig.defaultShard;
         return sendJson(response, 200, await dashboard.collectRoom(roomName, shard));
       }
 
-      const relative = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');
+      if (path === '/api/alerts/summary') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
+        if (!alertStore) return sendJson(response, 503, {error: 'Alert store unavailable'});
+        return sendJson(response, 200, alertStore.getAlertsSummary());
+      }
+
+      if (path === '/api/alerts/ack-all') {
+        if (method !== 'POST') return sendJson(response, 405, {error: 'Method not allowed'});
+        if (!alertStore) return sendJson(response, 503, {error: 'Alert store unavailable'});
+        const body = await readJsonBody(request);
+        return sendJson(response, 200, alertStore.ackAllAlerts({shard: body.shard, level: body.level}));
+      }
+
+      const ackMatch = path.match(/^\/api\/alerts\/(\d+)\/ack$/);
+      if (ackMatch) {
+        if (method !== 'POST') return sendJson(response, 405, {error: 'Method not allowed'});
+        if (!alertStore) return sendJson(response, 503, {error: 'Alert store unavailable'});
+        const updated = alertStore.ackAlert(Number(ackMatch[1]));
+        if (!updated) return sendJson(response, 404, {error: 'Alert not found'});
+        return sendJson(response, 200, {item: updated});
+      }
+
+      if (path === '/api/alerts') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
+        if (!alertStore) return sendJson(response, 503, {error: 'Alert store unavailable'});
+        const result = alertStore.listAlerts({
+          shard: url.searchParams.get('shard') || undefined,
+          level: url.searchParams.get('level') || undefined,
+          category: url.searchParams.get('category') || undefined,
+          room: url.searchParams.get('room') || undefined,
+          source: url.searchParams.get('source') || undefined,
+          acked: url.searchParams.get('acked') || undefined,
+          q: url.searchParams.get('q') || undefined,
+          limit: url.searchParams.get('limit') || undefined,
+          offset: url.searchParams.get('offset') || undefined,
+        });
+        return sendJson(response, 200, {...result, summary: alertStore.getAlertsSummary()});
+      }
+
+      if (path === '/api/logs') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
+        if (!alertStore) return sendJson(response, 503, {error: 'Alert store unavailable'});
+        const items = alertStore.listConsoleLogs({
+          shard: url.searchParams.get('shard') || undefined,
+          isError: url.searchParams.get('isError') || undefined,
+          q: url.searchParams.get('q') || undefined,
+          limit: url.searchParams.get('limit') || undefined,
+        });
+        return sendJson(response, 200, {items});
+      }
+
+      if (path === '/api/console/stream') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
+        const shard = url.searchParams.get('shard') || 'all';
+        response.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+        });
+        response.write(`event: connected\ndata: ${JSON.stringify({shard, time: new Date().toISOString()})}\n\n`);
+        sseHub.addClient(response, {shard});
+        return;
+      }
+
+      if (path === '/api/heartbeats') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
+        if (!alertStore) return sendJson(response, 503, {error: 'Alert store unavailable'});
+        return sendJson(response, 200, {
+          shards: alertStore.listHeartbeats(),
+          ws: getWsStatus?.() || null,
+        });
+      }
+
+      if (path === '/api/deliveries') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
+        if (!alertStore) return sendJson(response, 503, {error: 'Alert store unavailable'});
+        return sendJson(response, 200, {
+          items: alertStore.listDeliveries({
+            status: url.searchParams.get('status') || undefined,
+            channel: url.searchParams.get('channel') || undefined,
+            limit: url.searchParams.get('limit') || undefined,
+          }),
+        });
+      }
+
+      if (path === '/api/mutes' || path === '/api/mute-rules') {
+        if (!alertStore) return sendJson(response, 503, {error: 'Alert store unavailable'});
+        if (method === 'GET') {
+          const activeOnly = url.searchParams.get('activeOnly') === 'true';
+          return sendJson(response, 200, {items: alertStore.listMuteRules({activeOnly})});
+        }
+        if (method === 'POST') {
+          const body = await readJsonBody(request);
+          const item = alertStore.createMuteRule({
+            name: body.name,
+            shard: body.shard || null,
+            room: body.room || null,
+            category: body.category || null,
+            level: body.level || null,
+            dedupeKey: body.dedupeKey || null,
+            durationMinutes: body.durationMinutes,
+            expiresAt: body.expiresAt || null,
+            bypassCritical: Boolean(body.bypassCritical),
+          });
+          return sendJson(response, 201, {item});
+        }
+        return sendJson(response, 405, {error: 'Method not allowed'});
+      }
+
+      const muteMatch = path.match(/^\/api\/(?:mutes|mute-rules)\/(\d+)$/);
+      if (muteMatch) {
+        if (method !== 'DELETE') return sendJson(response, 405, {error: 'Method not allowed'});
+        if (!alertStore) return sendJson(response, 503, {error: 'Alert store unavailable'});
+        const result = alertStore.deleteMuteRule(Number(muteMatch[1]));
+        if (!result.deleted) return sendJson(response, 404, {error: 'Mute rule not found'});
+        return sendJson(response, 200, result);
+      }
+
+      if (path === '/api/metrics') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
+        if (!alertStore) return sendJson(response, 503, {error: 'Alert store unavailable'});
+        const hours = Number(url.searchParams.get('hours') || 0);
+        const sinceIso = Number.isFinite(hours) && hours > 0
+          ? new Date(Date.now() - hours * 3_600_000).toISOString()
+          : undefined;
+        const items = alertStore.queryMetrics({
+          shard: url.searchParams.get('shard') || undefined,
+          scope: url.searchParams.get('scope') || 'cpu',
+          target: url.searchParams.get('target') || '',
+          metric: url.searchParams.get('metric') || undefined,
+          sinceIso,
+          limit: url.searchParams.get('limit') || undefined,
+        });
+        return sendJson(response, 200, {items});
+      }
+
+      if (path === '/api/system/status') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
+        return sendJson(response, 200, {
+          config: publicHubConfig,
+          ws: getWsStatus?.() || null,
+          poller: getPollerStatus?.() || null,
+          sampler: getSamplerStatus?.() || null,
+          heartbeats: alertStore ? alertStore.listHeartbeats() : [],
+          storage: alertStore ? alertStore.getStorageStats() : null,
+          sseClients: sseHub.getClientCount(),
+        });
+      }
+
+      if (path === '/api/notifications/test') {
+        if (method !== 'POST') return sendJson(response, 405, {error: 'Method not allowed'});
+        if (!notifier) return sendJson(response, 503, {error: 'Notifier unavailable'});
+        const body = await readJsonBody(request);
+        const delivery = await notifier.sendTestNotification({
+          title: body.title,
+          message: body.message,
+          level: body.level,
+        });
+        return sendJson(response, 200, {delivery});
+      }
+
+      if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
+
+      const relative = path === '/' ? 'index.html' : path.replace(/^\//, '');
       const filePath = resolve(root, relative);
       if (filePath !== root && !filePath.startsWith(`${root}${sep}`)) return sendJson(response, 403, {error: 'Forbidden'});
       try {
@@ -68,7 +338,13 @@ export function createHttpServer({publicDir, publicConfig, dashboard, store, onO
         response.end(content);
       }
     } catch (error) {
-      sendJson(response, 502, {error: error.message});
+      sendJson(response, error.statusCode || 502, {error: error.message});
     }
   });
+
+  server.on('close', () => {
+    sseHub.closeAll();
+  });
+
+  return server;
 }

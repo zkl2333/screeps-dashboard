@@ -8,8 +8,20 @@ services:
       SCREEPS_SERVER: main
       SCREEPS_PROFILE: default
       SCREEPS_SHARD: shard2
+      WS_ENABLED: "${WS_ENABLED:-true}"
+      WATCH_SHARDS: "${WATCH_SHARDS:-}"
+      OUTBOX_POLL_INTERVAL_MS: "${OUTBOX_POLL_INTERVAL_MS:-1800000}"
+      WATCHDOG_STALL_MS: "${WATCHDOG_STALL_MS:-300000}"
+      BARK_BASE_URL: "${BARK_BASE_URL:-https://api.day.app}"
+      BARK_DEVICE_KEY: "${BARK_DEVICE_KEY:-}"
+      BARK_ENDPOINT: "${BARK_ENDPOINT:-}"
+      BARK_CRITICAL_LEVEL: "${BARK_CRITICAL_LEVEL:-timeSensitive}"
+      DASHBOARD_PUBLIC_URL: "${DASHBOARD_PUBLIC_URL:-}"
+      NOTIFY_DRY_RUN: "${NOTIFY_DRY_RUN:-false}"
     volumes:
       - ./.screeps.yml:/run/secrets/screeps.yml:ro
+      # 可选：若使用只读文件注入 Bark 凭据，取消下方注释：
+      # - ./notifier.yml:/run/secrets/notifier.yml:ro
       - dashboard-data:/app/data
     read_only: true
     tmpfs:

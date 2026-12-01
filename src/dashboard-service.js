@@ -32,12 +32,24 @@ export class DashboardService {
     }
 
     const gameTimePayload = await this.api.get('/api/game/time', {shard: this.defaultShard});
-    const rooms = await Promise.all(roomRefs.map(ref => this.collectRoom(ref.name, ref.shard, account.id, gameTimePayload.time)));
+    const activeShards = [...new Set([this.defaultShard, ...roomRefs.map(ref => ref.shard)])];
+    const shardTimes = {[this.defaultShard]: gameTimePayload.time};
+    await Promise.all(
+      activeShards
+        .filter(shard => shard !== this.defaultShard)
+        .map(async shard => {
+          const payload = await this.api.get('/api/game/time', {shard}).catch(() => null);
+          if (payload?.time !== undefined) shardTimes[shard] = payload.time;
+        }),
+    );
+
+    const rooms = await Promise.all(roomRefs.map(ref => this.collectRoom(ref.name, ref.shard, account.id, shardTimes[ref.shard] ?? gameTimePayload.time)));
 
     return {
       account,
       shards,
       gameTime: gameTimePayload.time,
+      shardTimes,
       defaultShard: this.defaultShard,
       rooms,
       collectedAt: new Date().toISOString(),

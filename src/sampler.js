@@ -1,4 +1,4 @@
-export function createSampler({dashboard, store, intervalMs = 60_000, logger = console}) {
+export function createSampler({dashboard, store, intervalMs = 60_000, onOverview = null, logger = console}) {
   let latest = null;
   let lastError = null;
   let timer = null;
@@ -10,6 +10,7 @@ export function createSampler({dashboard, store, intervalMs = 60_000, logger = c
     try {
       const overview = await dashboard.collectOverview();
       store.saveOverview(overview);
+      await onOverview?.(overview);
       latest = overview;
       lastError = null;
       return overview;

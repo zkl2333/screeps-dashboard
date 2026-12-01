@@ -5,8 +5,12 @@ import {DatabaseSync} from 'node:sqlite';
 export class SnapshotStore {
   constructor(path) {
     if (path !== ':memory:') mkdirSync(dirname(path), {recursive: true});
+    this.path = path;
     this.db = new DatabaseSync(path);
     this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = 5000;
+      PRAGMA synchronous = NORMAL;
       CREATE TABLE IF NOT EXISTS room_snapshots (
         collected_at TEXT NOT NULL,
         game_time INTEGER NOT NULL,
