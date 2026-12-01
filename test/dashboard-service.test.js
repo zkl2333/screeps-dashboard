@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DashboardService} from '../src/dashboard-service.js';
+import {SnapshotStore} from '../src/snapshot-store.js';
 
 class FakeApi {
   constructor() { this.calls = []; }
@@ -41,4 +42,46 @@ test('can collect an arbitrary public room without bot-specific memory', async (
   const room = await service.collectRoom('E2N2', 'shard1');
   assert.equal(room.name, 'E2N2');
   assert.equal(room.shard, 'shard1');
+});
+
+test('getRoomTerrain persists terrain to SQLite cache and deduplicates concurrent inflight fetches', async () => {
+  const store = new SnapshotStore(':memory:');
+  const encoded = '0123'.repeat(625);
+  let terrainFetchCount = 0;
+  let releaseFetch;
+  const fetchGate = new Promise(resolve => {
+    releaseFetch = resolve;
+  });
+
+  const api = {
+    async get(endpoint, query) {
+      if (endpoint === '/api/game/room-terrain') {
+        terrainFetchCount++;
+        await fetchGate;
+        return {ok: 1, terrain: [{room: query.room, terrain: encoded}]};
+      }
+      throw new Error(`unexpected endpoint ${endpoint}`);
+    },
+  };
+
+  const service = new DashboardService({api, defaultShard: 'shard2', store});
+
+  const p1 = service.getRoomTerrain('E1N1', 'shard2');
+  const p2 = service.getRoomTerrain('E1N1', 'shard2');
+  releaseFetch();
+  const [r1, r2] = await Promise.all([p1, p2]);
+
+  assert.equal(terrainFetchCount, 1);
+  assert.equal(r1.cached, false);
+  assert.equal(r1.terrain, encoded);
+  assert.equal(r2.terrain, encoded);
+
+  const r3 = await service.getRoomTerrain('E1N1', 'shard2');
+  assert.equal(terrainFetchCount, 1);
+  assert.equal(r3.cached, true);
+  assert.equal(r3.shard, 'shard2');
+  assert.equal(r3.room, 'E1N1');
+  assert.equal(r3.terrain, encoded);
+
+  store.close();
 });

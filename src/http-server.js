@@ -2,6 +2,7 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {extname, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {isValidRoomName, isValidShard, SUPPORTED_SHARDS} from './screeps-routing.js';
 
 const ROOM_RE = /^[EW]\d+[NS]\d+$/;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -14,9 +15,23 @@ const CONTENT_TYPES = {
   '.ico': 'image/x-icon',
 };
 
-function sendJson(response, status, value) {
-  response.writeHead(status, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
+function sendJson(response, status, value, extraHeaders = {}) {
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
   response.end(JSON.stringify(value));
+}
+
+function sendPng(response, status, pngBuffer) {
+  response.writeHead(status, {
+    'Content-Type': 'image/png',
+    'Cache-Control': 'public, max-age=86400',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Length': String(pngBuffer.length),
+  });
+  response.end(pngBuffer);
 }
 
 function readJsonBody(request) {
@@ -108,6 +123,8 @@ export function createHttpServer({
   store,
   alertStore = null,
   notifier = null,
+  empireMap = null,
+  planSim = null,
   getWsStatus = null,
   getPollerStatus = null,
   getSamplerStatus = null,
@@ -152,6 +169,19 @@ export function createHttpServer({
         return sendJson(response, 200, store.getRoomHistory(roomName, shard, url.searchParams.get('limit')));
       }
 
+      const terrainMatch = path.match(/^\/api\/rooms\/([^/]+)\/terrain$/);
+      if (terrainMatch) {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'}, {Allow: 'GET'});
+        const roomName = decodeURIComponent(terrainMatch[1]);
+        if (!isValidRoomName(roomName)) return sendJson(response, 400, {error: 'Invalid room name'});
+        const shard = url.searchParams.get('shard') || publicConfig.defaultShard;
+        if (!isValidShard(shard)) {
+          return sendJson(response, 400, {error: `Invalid shard: ${shard} (supported: ${SUPPORTED_SHARDS.join(', ')})`});
+        }
+        if (!dashboard?.getRoomTerrain) return sendJson(response, 503, {error: 'Terrain service unavailable'});
+        return sendJson(response, 200, await dashboard.getRoomTerrain(roomName, shard));
+      }
+
       const roomMatch = path.match(/^\/api\/rooms\/([^/]+)$/);
       if (roomMatch) {
         if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
@@ -159,6 +189,61 @@ export function createHttpServer({
         if (!ROOM_RE.test(roomName)) return sendJson(response, 400, {error: 'Invalid room name'});
         const shard = url.searchParams.get('shard') || publicConfig.defaultShard;
         return sendJson(response, 200, await dashboard.collectRoom(roomName, shard));
+      }
+
+      if (path === '/api/empire-map/snapshot') {
+        if (method !== 'GET') return sendJson(response, 405, {ok: false, error: 'Method not allowed'}, {Allow: 'GET'});
+        if (!empireMap) return sendJson(response, 503, {ok: false, error: 'Empire map service unavailable'});
+        const shard = url.searchParams.get('shard') ?? publicConfig.defaultShard;
+        const refreshParam = url.searchParams.get('refresh');
+        const refresh = refreshParam === '1' || refreshParam === 'true';
+        try {
+          return sendJson(response, 200, await empireMap.getSnapshot(shard, {refresh}));
+        } catch (error) {
+          return sendJson(response, error?.statusCode || 502, {ok: false, error: error.message});
+        }
+      }
+
+      if (path === '/api/empire-map/terrain-tile') {
+        if (method !== 'GET') return sendJson(response, 405, {ok: false, error: 'Method not allowed'}, {Allow: 'GET'});
+        if (!empireMap) return sendJson(response, 503, {ok: false, error: 'Empire map service unavailable'});
+        const shard = url.searchParams.get('shard') ?? publicConfig.defaultShard;
+        const roomName = url.searchParams.get('room') ?? '';
+        try {
+          const png = await empireMap.getTerrainTile(shard, roomName);
+          return sendPng(response, 200, png);
+        } catch (error) {
+          return sendJson(response, error?.statusCode || 502, {ok: false, error: error.message});
+        }
+      }
+
+      if (path === '/api/empire-map/room-detail') {
+        if (method !== 'GET') return sendJson(response, 405, {ok: false, error: 'Method not allowed'}, {Allow: 'GET'});
+        if (!empireMap) return sendJson(response, 503, {ok: false, error: 'Empire map service unavailable'});
+        const shard = url.searchParams.get('shard') ?? publicConfig.defaultShard;
+        const roomName = url.searchParams.get('room') ?? '';
+        const refreshParam = url.searchParams.get('refresh');
+        const refresh = refreshParam === '1' || refreshParam === 'true';
+        try {
+          return sendJson(response, 200, await empireMap.getRoomDetail(shard, roomName, {refresh}));
+        } catch (error) {
+          return sendJson(response, error?.statusCode || 502, {ok: false, error: error.message});
+        }
+      }
+
+      if (path === '/api/plan-sim') {
+        if (method !== 'GET') return sendJson(response, 405, {ok: false, error: 'Method not allowed'}, {Allow: 'GET'});
+        if (!planSim) return sendJson(response, 503, {ok: false, error: 'Planner simulator service unavailable'});
+        const shard = url.searchParams.get('shard') ?? publicConfig.defaultShard;
+        const room = url.searchParams.get('room') ?? '';
+        const target = url.searchParams.get('target') ?? (shard === 'shardSeason' ? 'season11' : 'official');
+        const refreshParam = url.searchParams.get('refresh');
+        const refresh = refreshParam === '1' || refreshParam === 'true';
+        try {
+          return sendJson(response, 200, await planSim.simulateRoom({shard, room, target, refresh}));
+        } catch (error) {
+          return sendJson(response, error?.statusCode || 502, {ok: false, error: error.message});
+        }
       }
 
       if (path === '/api/alerts/summary') {

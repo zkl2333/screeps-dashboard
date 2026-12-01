@@ -12,13 +12,28 @@ import {ScreepsWsClient} from './screeps-ws.js';
 import {ShardWatchdog} from './watchdog.js';
 import {createHttpServer, createSseHub} from './http-server.js';
 import {createSampler} from './sampler.js';
+import {EmpireMapService} from './empire-map/service.js';
+import {PlanSimService} from './planner/service.js';
 
 const config = loadConfig();
 const hubConfig = loadHubConfig();
 const api = new ScreepsApiClient(config);
-const dashboard = new DashboardService({api, defaultShard: config.defaultShard});
 const databasePath = process.env.DATABASE_PATH || resolve('data/dashboard.sqlite');
 const store = new SnapshotStore(databasePath);
+const dashboard = new DashboardService({api, defaultShard: config.defaultShard, store});
+const empireMap = new EmpireMapService({
+  token: config.token,
+  serverUrl: config.serverUrl,
+  defaultShard: config.defaultShard,
+  store,
+});
+const planSim = new PlanSimService({
+  api,
+  token: config.token,
+  serverUrl: config.serverUrl,
+  defaultShard: config.defaultShard,
+  store,
+});
 const alertStore = new AlertStore({
   db: store.db,
   path: databasePath,
@@ -145,6 +160,8 @@ const server = createHttpServer({
   store,
   alertStore,
   notifier,
+  empireMap,
+  planSim,
   getWsStatus: () => wsClient.getStatus(),
   getPollerStatus: () => poller.getStatus(),
   getSamplerStatus: () => ({lastError: sampler.getLastError()}),

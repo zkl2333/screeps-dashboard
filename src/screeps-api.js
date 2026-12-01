@@ -1,3 +1,5 @@
+import {resolveApiRoot} from './screeps-routing.js';
+
 export class ScreepsApiClient {
   constructor({serverUrl, token, fetch = globalThis.fetch}) {
     this.serverUrl = serverUrl.replace(/\/$/, '');
@@ -12,7 +14,9 @@ export class ScreepsApiClient {
   async request(method, endpoint, query = {}) {
     if (method !== 'GET') throw new Error('Only GET requests are allowed');
 
-    const url = new URL(endpoint, `${this.serverUrl}/`);
+    const url = endpoint.startsWith('/api/')
+      ? new URL(`${resolveApiRoot(query?.shard, this.serverUrl)}${endpoint.slice(4)}`)
+      : new URL(endpoint, `${this.serverUrl}/`);
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
     }

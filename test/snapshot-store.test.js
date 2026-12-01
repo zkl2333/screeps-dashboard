@@ -32,3 +32,25 @@ test('stores overview snapshots and returns room history', () => {
   }]);
   store.close();
 });
+
+test('caches valid 2500-char room_terrains per shard and rejects invalid payloads', () => {
+  const store = new SnapshotStore(':memory:');
+  const terrainA = '0123'.repeat(625);
+  const terrainB = '1'.repeat(2500);
+
+  assert.equal(store.getRoomTerrain('shard2', 'E1N1'), null);
+  assert.equal(store.saveRoomTerrain('shard2', 'E1N1', 'short'), false);
+  assert.equal(store.saveRoomTerrain('shard2', 'E1N1', 'x'.repeat(2500)), false);
+  assert.equal(store.saveRoomTerrain('shard2', 'not-a-room', terrainA), false);
+  assert.equal(store.getRoomTerrain('shard2', 'E1N1'), null);
+
+  assert.equal(store.saveRoomTerrain('shard2', 'E1N1', terrainA), true);
+  assert.equal(store.getRoomTerrain('shard2', 'E1N1'), terrainA);
+  assert.equal(store.getRoomTerrain('shardSeason', 'E1N1'), null);
+
+  assert.equal(store.saveRoomTerrain('shardSeason', 'E1N1', terrainB), true);
+  assert.equal(store.getRoomTerrain('shardSeason', 'E1N1'), terrainB);
+  assert.equal(store.getRoomTerrain('shard2', 'E1N1'), terrainA);
+
+  store.close();
+});

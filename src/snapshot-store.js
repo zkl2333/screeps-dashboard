@@ -1,6 +1,7 @@
 import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {isValidRoomName, isValidTerrainString} from './screeps-routing.js';
 
 export class SnapshotStore {
   constructor(path) {
@@ -30,10 +31,42 @@ export class SnapshotStore {
       );
       CREATE INDEX IF NOT EXISTS room_snapshots_lookup
         ON room_snapshots (shard, room_name, collected_at DESC);
+      CREATE TABLE IF NOT EXISTS room_terrains (
+        shard TEXT NOT NULL,
+        room_name TEXT NOT NULL,
+        encoded TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (shard, room_name)
+      );
     `);
     this.insertRoom = this.db.prepare(`
       INSERT OR REPLACE INTO room_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
+    this.selectTerrain = this.db.prepare(`
+      SELECT encoded FROM room_terrains WHERE shard = ? AND room_name = ?
+    `);
+    this.upsertTerrain = this.db.prepare(`
+      INSERT INTO room_terrains (shard, room_name, encoded, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(shard, room_name) DO UPDATE SET
+        encoded = excluded.encoded,
+        updated_at = excluded.updated_at
+    `);
+  }
+
+  getRoomTerrain(shard, roomName) {
+    if (typeof shard !== 'string' || !shard || !isValidRoomName(roomName)) return null;
+    const row = this.selectTerrain.get(shard, roomName);
+    if (!row || !isValidTerrainString(row.encoded)) return null;
+    return row.encoded;
+  }
+
+  saveRoomTerrain(shard, roomName, encoded, updatedAt = new Date().toISOString()) {
+    if (typeof shard !== 'string' || !shard || !isValidRoomName(roomName) || !isValidTerrainString(encoded)) {
+      return false;
+    }
+    this.upsertTerrain.run(shard, roomName, encoded, updatedAt);
+    return true;
   }
 
   saveOverview(overview) {

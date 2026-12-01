@@ -1,4 +1,5 @@
 import {summarizeRoom} from './room-summary.js';
+import {isValidRoomName, isValidShard, isValidTerrainString} from './screeps-routing.js';
 
 function sanitizeAccount(account) {
   return {
@@ -13,9 +14,11 @@ function sanitizeAccount(account) {
 }
 
 export class DashboardService {
-  constructor({api, defaultShard}) {
+  constructor({api, defaultShard, store = null}) {
     this.api = api;
     this.defaultShard = defaultShard;
+    this.store = store;
+    this.terrainInflight = new Map();
   }
 
   async collectOverview() {
@@ -74,9 +77,53 @@ export class DashboardService {
     ]);
 
     return {
-      ...summarizeRoom(name, objectPayload.objects || [], resolvedUserId, resolvedGameTime),
+      ...summarizeRoom(name, objectPayload.objects || [], resolvedUserId, resolvedGameTime, objectPayload.users || null),
       shard,
       officialStats: statsPayload.totals || {},
     };
+  }
+
+  async getRoomTerrain(roomName, shard = this.defaultShard) {
+    if (!isValidRoomName(roomName)) {
+      const error = new Error('Invalid room name');
+      error.statusCode = 400;
+      throw error;
+    }
+    if (!isValidShard(shard)) {
+      const error = new Error(`Invalid shard: ${shard}`);
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const cachedTerrain = this.store?.getRoomTerrain?.(shard, roomName);
+    if (isValidTerrainString(cachedTerrain)) {
+      return {shard, room: roomName, terrain: cachedTerrain, cached: true};
+    }
+
+    const key = `${shard}/${roomName}`;
+    if (this.terrainInflight.has(key)) {
+      const terrain = await this.terrainInflight.get(key);
+      return {shard, room: roomName, terrain, cached: false};
+    }
+
+    const promise = (async () => {
+      const payload = await this.api.get('/api/game/room-terrain', {room: roomName, shard, encoded: 1});
+      const encoded = payload?.terrain?.[0]?.terrain;
+      if (!isValidTerrainString(encoded)) {
+        throw new Error(`Invalid room terrain response for ${shard}/${roomName}`);
+      }
+      this.store?.saveRoomTerrain?.(shard, roomName, encoded);
+      return encoded;
+    })();
+
+    this.terrainInflight.set(key, promise);
+    try {
+      const terrain = await promise;
+      return {shard, room: roomName, terrain, cached: false};
+    } finally {
+      if (this.terrainInflight.get(key) === promise) {
+        this.terrainInflight.delete(key);
+      }
+    }
   }
 }

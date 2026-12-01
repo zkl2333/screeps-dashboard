@@ -40,3 +40,21 @@ test('Screeps API client surfaces upstream errors without credentials', async ()
   });
   await assert.rejects(() => client.get('/api/user/memory'), /Screeps API 401: unauthorized/);
 });
+
+test('Screeps API client routes shardSeason to /season/api automatically', async () => {
+  const calls = [];
+  const client = new ScreepsApiClient({
+    serverUrl: 'https://screeps.com',
+    token: 'secret-token',
+    fetch: async (url, options) => {
+      calls.push({url, options});
+      return new Response(JSON.stringify({ok: 1, terrain: [{terrain: '0'.repeat(2500)}]}), {status: 200});
+    },
+  });
+
+  await client.get('/api/game/room-terrain', {room: 'E1N1', shard: 'shardSeason', encoded: 1});
+  assert.equal(
+    calls[0].url,
+    'https://screeps.com/season/api/game/room-terrain?room=E1N1&shard=shardSeason&encoded=1',
+  );
+});
