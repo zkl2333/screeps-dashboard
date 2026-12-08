@@ -3,7 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Globe,
-  Map,
+  Map as MapIcon,
   MapPin,
   RefreshCw,
   Sun,
@@ -72,7 +72,7 @@ export function CommandPalette({
           sub: `在沙盒规划模拟器中运行 ${targetShard ? `${targetShard}/` : ''}${trimmedUpper}`,
           hint: '模拟',
           hintVariant: 'success',
-          icon: Map,
+          icon: MapIcon,
           keywords: `${trimmedUpper} 规划 模拟 plan sim`,
           run: () => onOpenPlanSim(trimmedUpper, targetShard),
         });
@@ -188,6 +188,8 @@ export function CommandPalette({
     item.run();
     onClose();
   }
+
+  if (!open) return null;
 
   return (
     <CommandDialog

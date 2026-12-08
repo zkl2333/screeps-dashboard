@@ -25,7 +25,7 @@ export default defineConfig({
             {name: 'charts-vendor', test: /node_modules\/(recharts|d3-|victory-vendor)/},
             {
               name: 'ui-vendor',
-              test: /node_modules\/(@radix-ui|radix-ui|lucide-react|cmdk|class-variance-authority|@headlessui|motion|@heroicons)\//,
+              test: /node_modules\/(@radix-ui|radix-ui|lucide-react|cmdk|class-variance-authority)\//,
             },
           ],
         },

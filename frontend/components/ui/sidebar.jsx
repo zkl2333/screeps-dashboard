@@ -196,7 +196,7 @@ export function SidebarMenuButton({
       data-slot="sidebar-menu-button"
       data-active={isActive}
       className={cn(
-        "flex w-full items-center gap-2.5 overflow-hidden rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+        "flex w-full items-center gap-2.5 overflow-hidden rounded-md px-2.5 py-1.5 text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
         isActive
           ? 'bg-sidebar-accent text-sidebar-accent-foreground font-semibold'
           : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',

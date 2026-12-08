@@ -201,18 +201,18 @@ export function computeGclProgress(gclPoints) {
 }
 
 const RESOURCE_CLASS_MAP = {
-  energy: {bg: 'bg-amber-500/15', text: 'text-amber-300', border: 'border-amber-500/35'},
-  battery: {bg: 'bg-amber-500/15', text: 'text-amber-300', border: 'border-amber-500/35'},
-  H: {bg: 'bg-slate-400/15', text: 'text-slate-200', border: 'border-slate-400/35'},
-  O: {bg: 'bg-slate-300/15', text: 'text-slate-100', border: 'border-slate-300/35'},
-  U: {bg: 'bg-sky-400/15', text: 'text-sky-300', border: 'border-sky-400/35'},
-  L: {bg: 'bg-emerald-400/15', text: 'text-emerald-300', border: 'border-emerald-400/35'},
-  K: {bg: 'bg-violet-400/15', text: 'text-violet-300', border: 'border-violet-400/35'},
-  Z: {bg: 'bg-yellow-400/15', text: 'text-yellow-300', border: 'border-yellow-400/35'},
-  X: {bg: 'bg-rose-400/15', text: 'text-rose-300', border: 'border-rose-400/35'},
-  G: {bg: 'bg-white/15', text: 'text-white', border: 'border-white/30'},
-  power: {bg: 'bg-rose-500/15', text: 'text-rose-300', border: 'border-rose-500/35'},
-  ops: {bg: 'bg-cyan-400/15', text: 'text-cyan-300', border: 'border-cyan-400/35'},
+  energy: {bg: 'bg-amber-500/15', text: 'text-amber-700 dark:text-amber-300', border: 'border-amber-500/35'},
+  battery: {bg: 'bg-amber-500/15', text: 'text-amber-700 dark:text-amber-300', border: 'border-amber-500/35'},
+  H: {bg: 'bg-slate-500/15', text: 'text-slate-700 dark:text-slate-200', border: 'border-slate-500/35'},
+  O: {bg: 'bg-slate-400/15', text: 'text-slate-700 dark:text-slate-100', border: 'border-slate-400/35'},
+  U: {bg: 'bg-sky-500/15', text: 'text-sky-700 dark:text-sky-300', border: 'border-sky-500/35'},
+  L: {bg: 'bg-emerald-500/15', text: 'text-emerald-700 dark:text-emerald-300', border: 'border-emerald-500/35'},
+  K: {bg: 'bg-violet-500/15', text: 'text-violet-700 dark:text-violet-300', border: 'border-violet-500/35'},
+  Z: {bg: 'bg-yellow-500/15', text: 'text-yellow-700 dark:text-yellow-300', border: 'border-yellow-500/35'},
+  X: {bg: 'bg-rose-500/15', text: 'text-rose-700 dark:text-rose-300', border: 'border-rose-500/35'},
+  G: {bg: 'bg-zinc-500/15', text: 'text-zinc-800 dark:bg-white/15 dark:text-white', border: 'border-zinc-500/30 dark:border-white/30'},
+  power: {bg: 'bg-rose-500/15', text: 'text-rose-700 dark:text-rose-300', border: 'border-rose-500/35'},
+  ops: {bg: 'bg-cyan-500/15', text: 'text-cyan-700 dark:text-cyan-300', border: 'border-cyan-500/35'},
 };
 
 export function getResourceStyle(sym) {
@@ -225,7 +225,7 @@ export function getResourceStyle(sym) {
     if (sym.includes('U')) return RESOURCE_CLASS_MAP.U;
     if (sym.includes('Z')) return RESOURCE_CLASS_MAP.Z;
   }
-  return {bg: 'bg-slate-500/15', text: 'text-slate-300', border: 'border-slate-500/30'};
+  return {bg: 'bg-slate-500/15', text: 'text-slate-700 dark:text-slate-300', border: 'border-slate-500/30'};
 }
 
 const BASE_MINERALS = new Set(['H', 'O', 'U', 'L', 'K', 'Z', 'X', 'G']);

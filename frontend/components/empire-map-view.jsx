@@ -1,20 +1,23 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
-  ArrowPathIcon,
-  ArrowTopRightOnSquareIcon,
-  ArrowsPointingOutIcon,
-  ExclamationTriangleIcon,
-  MagnifyingGlassIcon,
-  MagnifyingGlassMinusIcon,
-  MagnifyingGlassPlusIcon,
-  MapIcon,
-  Square3Stack3DIcon,
-  ViewfinderCircleIcon,
-} from '@heroicons/react/16/solid';
-import {Badge} from './catalyst/badge.jsx';
-import {Button} from './catalyst/button.jsx';
-import {Checkbox} from './catalyst/checkbox.jsx';
-import {Input, InputGroup} from './catalyst/input.jsx';
+  AlertTriangle,
+  Crosshair,
+  ExternalLink,
+  Layers,
+  Map as MapIcon,
+  Maximize2,
+  RefreshCw,
+  Search,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card';
+import {Checkbox} from '@/components/ui/checkbox';
+import {Input} from '@/components/ui/input';
+import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {api} from '../lib/api.js';
 import {
   computeRoomBounds,
@@ -865,78 +868,68 @@ export function EmpireMapView({
   return (
     <div className="flex h-full min-h-[620px] flex-col gap-3 lg:min-h-0" data-view="empire-map">
       {/* Top Control Bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-950/[0.02] px-3 py-2 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex items-center rounded-lg bg-zinc-950/5 p-0.5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/5 dark:ring-white/10">
-            {shardOptions.map(s => (
-              <button
-                key={s}
-                type="button"
-                data-empire-shard={s}
-                onClick={() => setActiveShard(s)}
-                className={cn(
-                  'rounded-md px-2 py-1 font-mono text-xs font-medium transition-colors',
-                  activeShard === s
-                    ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-800 dark:text-white'
-                    : 'text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white',
-                )}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 shadow-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <Tabs value={activeShard} onValueChange={setActiveShard}>
+            <TabsList>
+              {shardOptions.map(s => (
+                <TabsTrigger key={s} value={s} data-empire-shard={s} className="font-mono">
+                  {s}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
 
           <Button
             type="button"
-            outline
+            variant="outline"
+            size="sm"
             disabled={loading}
             data-empire-refresh="true"
             onClick={() => loadSnapshot(activeShard, true)}
           >
-            <ArrowPathIcon data-slot="icon" className={cn(loading && 'animate-spin')} />
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
             <span>刷新快照</span>
           </Button>
 
           {refreshNote && (
-            <span className="hidden text-xs text-zinc-500 2xl:inline dark:text-zinc-400">{refreshNote}</span>
+            <span className="hidden text-xs text-muted-foreground 2xl:inline">{refreshNote}</span>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <form onSubmit={handleSearchSubmit} className="w-36 sm:w-40">
-            <InputGroup>
-              <MagnifyingGlassIcon data-slot="icon" />
-              <Input
-                value={searchText}
-                onChange={e => setSearchText(e.target.value)}
-                placeholder="定位房间如 E43N29…"
-                className="font-mono"
-              />
-            </InputGroup>
+          <form onSubmit={handleSearchSubmit} className="relative w-36 sm:w-40">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={searchText}
+              onChange={e => setSearchText(e.target.value)}
+              placeholder="定位房间如 E43N29…"
+              className="pl-8 font-mono"
+            />
           </form>
 
-          <Button type="button" outline onClick={() => fitToOwnedCluster()} title="居中己方主房">
-            <ViewfinderCircleIcon data-slot="icon" />
+          <Button type="button" variant="outline" size="sm" onClick={() => fitToOwnedCluster()} title="居中己方主房">
+            <Crosshair className="size-3.5" />
             <span className="hidden sm:inline">居中主房</span>
           </Button>
-          <Button type="button" outline onClick={() => fitToAllRooms()} title="适应全图">
-            <ArrowsPointingOutIcon data-slot="icon" />
+          <Button type="button" variant="outline" size="sm" onClick={() => fitToAllRooms()} title="适应全图">
+            <Maximize2 className="size-3.5" />
             <span className="hidden sm:inline">适应全图</span>
           </Button>
 
-          <div className="inline-flex items-center rounded-lg bg-zinc-950/5 p-0.5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/5 dark:ring-white/10">
+          <div className="inline-flex items-center rounded-md border border-border bg-muted/50 p-0.5">
             <button
               type="button"
               data-empire-zoom="out"
               onClick={() => zoomAt(0.8)}
-              className="rounded px-2 py-1 text-xs text-zinc-500 hover:bg-white hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
+              className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
               title="缩小"
             >
-              <MagnifyingGlassMinusIcon className="size-3.5" />
+              <ZoomOut className="size-3.5" />
             </button>
             <span
               data-empire-zoom-label="true"
-              className="min-w-12 px-1.5 text-center font-mono text-[11px] text-zinc-950 tabular-nums dark:text-white"
+              className="min-w-12 px-1.5 text-center font-mono text-[11px] text-foreground tabular-nums"
             >
               {zoomPercent}%
             </span>
@@ -944,10 +937,10 @@ export function EmpireMapView({
               type="button"
               data-empire-zoom="in"
               onClick={() => zoomAt(1.25)}
-              className="rounded px-2 py-1 text-xs text-zinc-500 hover:bg-white hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
+              className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
               title="放大"
             >
-              <MagnifyingGlassPlusIcon className="size-3.5" />
+              <ZoomIn className="size-3.5" />
             </button>
           </div>
         </div>
@@ -955,47 +948,47 @@ export function EmpireMapView({
 
       {/* KPI Strip */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
-        <span className="rounded-lg bg-zinc-950/[0.02] px-2.5 py-1 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-          <span className="text-zinc-500 dark:text-zinc-400">已知房 </span>
-          <strong className="font-mono text-zinc-950 tabular-nums dark:text-white">{summary.knownRooms ?? 0}</strong>
-        </span>
-        <span className="rounded-lg bg-zinc-950/[0.02] px-2.5 py-1 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-          <span className="text-zinc-500 dark:text-zinc-400">己方主房 </span>
+        <div className="rounded-md border border-border bg-card px-2.5 py-1">
+          <span className="text-muted-foreground">已知房 </span>
+          <strong className="font-mono text-foreground tabular-nums">{summary.knownRooms ?? 0}</strong>
+        </div>
+        <div className="rounded-md border border-border bg-card px-2.5 py-1">
+          <span className="text-muted-foreground">己方主房 </span>
           <strong className="font-mono text-emerald-600 tabular-nums dark:text-emerald-400">{summary.ownedRooms ?? 0}</strong>
-        </span>
-        <span className="rounded-lg bg-zinc-950/[0.02] px-2.5 py-1 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-          <span className="text-zinc-500 dark:text-zinc-400">活跃外矿 </span>
+        </div>
+        <div className="rounded-md border border-border bg-card px-2.5 py-1">
+          <span className="text-muted-foreground">活跃外矿 </span>
           <strong className="font-mono text-sky-600 tabular-nums dark:text-sky-400">{summary.activeRemotes ?? 0}</strong>
-        </span>
-        <span className="rounded-lg bg-zinc-950/[0.02] px-2.5 py-1 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-          <span className="text-zinc-500 dark:text-zinc-400">战情告警 </span>
-          <strong className={cn('font-mono tabular-nums', (summary.attackedRooms ?? 0) > 0 ? 'text-rose-500 dark:text-rose-400' : 'text-zinc-950 dark:text-white')}>
+        </div>
+        <div className="rounded-md border border-border bg-card px-2.5 py-1">
+          <span className="text-muted-foreground">战情告警 </span>
+          <strong className={cn('font-mono tabular-nums', (summary.attackedRooms ?? 0) > 0 ? 'text-rose-500' : 'text-foreground')}>
             {summary.attackedRooms ?? 0}
           </strong>
-        </span>
-        <span className="rounded-lg bg-zinc-950/[0.02] px-2.5 py-1 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-          <span className="text-zinc-500 dark:text-zinc-400">扩房候选 </span>
-          <strong className="font-mono text-emerald-600 tabular-nums dark:text-emerald-300">{expandCandidates.length}</strong>
-        </span>
+        </div>
+        <div className="rounded-md border border-border bg-card px-2.5 py-1">
+          <span className="text-muted-foreground">扩房候选 </span>
+          <strong className="font-mono text-emerald-600 tabular-nums dark:text-emerald-400">{expandCandidates.length}</strong>
+        </div>
         {snapshot?.meta?.gameTime != null && (
-          <span className="ml-auto font-mono text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
+          <span className="ml-auto font-mono text-[11px] text-muted-foreground tabular-nums">
             {activeShard} · tick #{snapshot.meta.gameTime.toLocaleString('zh-CN')}
           </span>
         )}
       </div>
 
       {error && (
-        <div className="flex shrink-0 items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-600 ring-1 ring-rose-500/25 dark:text-rose-300">
-          <ExclamationTriangleIcon className="size-4 shrink-0" />
-          <span>大地图快照加载失败：{error}</span>
-        </div>
+        <Alert variant="destructive" className="shrink-0">
+          <AlertTriangle />
+          <AlertDescription>大地图快照加载失败：{error}</AlertDescription>
+        </Alert>
       )}
 
       {/* Main Split: Interactive Canvas + Compact Tool Panel */}
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div
           ref={viewportRef}
-          className="relative min-h-[380px] overflow-hidden rounded-lg bg-[#080b11] ring-1 ring-inset ring-zinc-950/15 lg:min-h-0 dark:ring-white/10"
+          className="relative min-h-[380px] overflow-hidden rounded-xl border border-border bg-[#080b11] lg:min-h-0"
         >
           <canvas
             ref={canvasRef}
@@ -1077,242 +1070,242 @@ export function EmpireMapView({
         {/* Compact Right Tool & Detail Panel */}
         <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto pr-0.5">
           {/* Selected Room Detail */}
-          <div
-            className="rounded-lg bg-zinc-950/[0.02] p-3.5 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10"
-            data-empire-room-detail={selectedRoom || ''}
-          >
-            <div className="mb-2.5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="font-mono text-sm font-semibold text-zinc-950 dark:text-white">
-                  {selectedRoom || '未选中房间'}
-                </span>
-                {selectedRoomObj && (
-                  <Badge color={selectedRoomObj.role === 'owned' ? 'emerald' : selectedRoomObj.role === 'hostile' ? 'rose' : 'zinc'}>
-                    {(ROLE_META[selectedRoomObj.role] || ROLE_META.neutral).label}
-                  </Badge>
+          <Card className="gap-3 py-3.5 text-xs" data-empire-room-detail={selectedRoom || ''}>
+            <CardHeader className="px-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <CardTitle className="font-mono text-sm font-semibold">
+                    {selectedRoom || '未选中房间'}
+                  </CardTitle>
+                  {selectedRoomObj && (
+                    <Badge
+                      variant={
+                        selectedRoomObj.role === 'owned'
+                          ? 'success'
+                          : selectedRoomObj.role === 'hostile'
+                            ? 'destructive'
+                            : 'secondary'
+                      }
+                    >
+                      {(ROLE_META[selectedRoomObj.role] || ROLE_META.neutral).label}
+                    </Badge>
+                  )}
+                </div>
+                {selectedRoom && (
+                  <button
+                    type="button"
+                    onClick={() => ensureRoomDetail(selectedRoom, true)}
+                    className="text-[11px] font-medium text-sky-600 hover:underline dark:text-sky-400"
+                  >
+                    {detailLoading ? '读取中…' : '重刷详情'}
+                  </button>
                 )}
               </div>
-              {selectedRoom && (
-                <button
-                  type="button"
-                  onClick={() => ensureRoomDetail(selectedRoom, true)}
-                  className="text-[11px] font-medium text-sky-600 hover:underline dark:text-sky-400"
-                >
-                  {detailLoading ? '读取中…' : '重刷详情'}
-                </button>
+            </CardHeader>
+
+            <CardContent className="px-3.5">
+              {selectedRoomObj ? (
+                <div className="space-y-3">
+                  <div className="flex gap-3">
+                    <canvas
+                      ref={previewCanvasRef}
+                      width={150}
+                      height={150}
+                      className="size-[92px] shrink-0 rounded-lg border border-border bg-[#090d14]"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1 text-[11px]">
+                      <div className="flex justify-between gap-1">
+                        <span className="text-muted-foreground">房主</span>
+                        <span className="truncate font-mono text-foreground">{selectedRoomObj.owner || selectedRoomObj.reservedBy || '无主'}</span>
+                      </div>
+                      <div className="flex justify-between gap-1">
+                        <span className="text-muted-foreground">RCL / 类型</span>
+                        <span className="font-mono text-foreground tabular-nums">
+                          {selectedRoomObj.rcl > 0 ? `RCL ${selectedRoomObj.rcl}` : (KIND_LABELS[selectedRoomObj.kind] || selectedRoomObj.kind)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-1">
+                        <span className="text-muted-foreground">矿物 / 状态</span>
+                        <span className="font-mono text-foreground">
+                          {selectedRoomObj.mineral ? `${selectedRoomObj.mineral.type}` : '—'} · {STATUS_LABELS[selectedRoomObj.mapStatus] || selectedRoomObj.mapStatus}
+                        </span>
+                      </div>
+                      {selectedRoomObj.expansionScore > 0 && (
+                        <div className="flex justify-between gap-1">
+                          <span className="text-muted-foreground">扩房评分</span>
+                          <span className="font-mono font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
+                            {selectedRoomObj.expansionScore.toFixed(2)}
+                          </span>
+                        </div>
+                      )}
+                      {selectedRoomObj.remoteNetValue != null && (
+                        <div className="flex justify-between gap-1">
+                          <span className="text-muted-foreground">外矿净收益</span>
+                          <span className="font-mono text-sky-600 tabular-nums dark:text-sky-400">
+                            {selectedRoomObj.remoteNetValue.toFixed(2)}/t
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {detailError && (
+                    <Alert variant="destructive">
+                      <AlertDescription>详情加载异常：{detailError}</AlertDescription>
+                    </Alert>
+                  )}
+
+                  {selectedDetail?.stats && (
+                    <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-border bg-muted/35 p-2 font-mono text-[10px] text-foreground tabular-nums">
+                      <div>母巢 {selectedDetail.stats.spawns ?? 0}</div>
+                      <div>塔 {selectedDetail.stats.towers ?? 0}</div>
+                      <div>能量源 {selectedDetail.stats.sources ?? 0}</div>
+                      <div>城墙 {selectedDetail.stats.ramparts ?? 0}</div>
+                      <div>建筑墙 {selectedDetail.stats.walls ?? 0}</div>
+                      <div>仓库 {selectedDetail.stats.hasStorage ? '有' : '无'}</div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2">
+                    {onOpenPlanSim && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="flex-1"
+                        data-empire-sim-room={selectedRoomObj.roomName}
+                        onClick={() => onOpenPlanSim(selectedRoomObj.roomName, activeShard)}
+                      >
+                        <MapIcon className="size-3.5" />
+                        <span>在规划器中模拟此房</span>
+                      </Button>
+                    )}
+                    {selectedRoomObj.role === 'owned' && onOpenRoom && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-empire-drawer-room={selectedRoomObj.roomName}
+                        onClick={() => onOpenRoom(selectedRoomObj.roomName, activeShard)}
+                      >
+                        <ExternalLink className="size-3.5" />
+                        <span>详情抽屉</span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="py-4 text-center text-muted-foreground">
+                  点击左侧大地图任意房间查看详情
+                </div>
               )}
-            </div>
-
-            {selectedRoomObj ? (
-              <div className="space-y-3">
-                <div className="flex gap-3">
-                  <canvas
-                    ref={previewCanvasRef}
-                    width={150}
-                    height={150}
-                    className="size-[92px] shrink-0 rounded-lg bg-[#090d14] ring-1 ring-zinc-950/10 dark:ring-white/10"
-                  />
-                  <div className="min-w-0 flex-1 space-y-1 text-[11px]">
-                    <div className="flex justify-between gap-1">
-                      <span className="text-zinc-500 dark:text-zinc-400">房主</span>
-                      <span className="truncate font-mono text-zinc-950 dark:text-white">{selectedRoomObj.owner || selectedRoomObj.reservedBy || '无主'}</span>
-                    </div>
-                    <div className="flex justify-between gap-1">
-                      <span className="text-zinc-500 dark:text-zinc-400">RCL / 类型</span>
-                      <span className="font-mono text-zinc-950 tabular-nums dark:text-white">
-                        {selectedRoomObj.rcl > 0 ? `RCL ${selectedRoomObj.rcl}` : (KIND_LABELS[selectedRoomObj.kind] || selectedRoomObj.kind)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-1">
-                      <span className="text-zinc-500 dark:text-zinc-400">矿物 / 状态</span>
-                      <span className="font-mono text-zinc-950 dark:text-white">
-                        {selectedRoomObj.mineral ? `${selectedRoomObj.mineral.type}` : '—'} · {STATUS_LABELS[selectedRoomObj.mapStatus] || selectedRoomObj.mapStatus}
-                      </span>
-                    </div>
-                    {selectedRoomObj.expansionScore > 0 && (
-                      <div className="flex justify-between gap-1">
-                        <span className="text-zinc-500 dark:text-zinc-400">扩房评分</span>
-                        <span className="font-mono font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
-                          {selectedRoomObj.expansionScore.toFixed(2)}
-                        </span>
-                      </div>
-                    )}
-                    {selectedRoomObj.remoteNetValue != null && (
-                      <div className="flex justify-between gap-1">
-                        <span className="text-zinc-500 dark:text-zinc-400">外矿净收益</span>
-                        <span className="font-mono text-sky-600 tabular-nums dark:text-sky-400">
-                          {selectedRoomObj.remoteNetValue.toFixed(2)}/t
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {detailError && (
-                  <div className="rounded bg-rose-500/10 px-2 py-1 text-[11px] text-rose-600 dark:text-rose-300">
-                    详情加载异常：{detailError}
-                  </div>
-                )}
-
-                {selectedDetail?.stats && (
-                  <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-zinc-950/[0.03] p-2 font-mono text-[10px] text-zinc-700 tabular-nums ring-1 ring-zinc-950/5 dark:bg-white/[0.03] dark:text-zinc-300 dark:ring-white/10">
-                    <div>母巢 {selectedDetail.stats.spawns ?? 0}</div>
-                    <div>塔 {selectedDetail.stats.towers ?? 0}</div>
-                    <div>能量源 {selectedDetail.stats.sources ?? 0}</div>
-                    <div>城墙 {selectedDetail.stats.ramparts ?? 0}</div>
-                    <div>建筑墙 {selectedDetail.stats.walls ?? 0}</div>
-                    <div>仓库 {selectedDetail.stats.hasStorage ? '有' : '无'}</div>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap gap-2">
-                  {onOpenPlanSim && (
-                    <Button
-                      type="button"
-                      className="flex-1"
-                      data-empire-sim-room={selectedRoomObj.roomName}
-                      onClick={() => onOpenPlanSim(selectedRoomObj.roomName, activeShard)}
-                    >
-                      <MapIcon data-slot="icon" />
-                      <span>在规划器中模拟此房</span>
-                    </Button>
-                  )}
-                  {selectedRoomObj.role === 'owned' && onOpenRoom && (
-                    <Button
-                      type="button"
-                      outline
-                      data-empire-drawer-room={selectedRoomObj.roomName}
-                      onClick={() => onOpenRoom(selectedRoomObj.roomName, activeShard)}
-                    >
-                      <ArrowTopRightOnSquareIcon data-slot="icon" />
-                      <span>详情抽屉</span>
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="py-4 text-center text-zinc-500 dark:text-zinc-400">
-                点击左侧大地图任意房间查看详情
-              </div>
-            )}
-          </div>
+            </CardContent>
+          </Card>
 
           {/* Layer Toggles & Legend */}
-          <div className="rounded-lg bg-zinc-950/[0.02] p-3.5 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-            <div className="mb-2.5 flex items-center gap-1.5 font-semibold text-zinc-950 dark:text-white">
-              <Square3Stack3DIcon className="size-4 text-zinc-500 dark:text-zinc-400" />
-              <span>图层开关与图例</span>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {LAYER_CONFIG.map(layer => (
-                <div
-                  key={layer.id}
-                  className="flex items-center gap-2 rounded-md bg-zinc-950/[0.02] px-2 py-1.5 text-[11px] ring-1 ring-inset ring-zinc-950/5 dark:bg-white/[0.02] dark:ring-white/10"
-                >
-                  <Checkbox
-                    color="sky"
-                    data-empire-layer={layer.id}
-                    checked={Boolean(layers[layer.id])}
-                    onChange={checked => setLayers(prev => ({...prev, [layer.id]: checked}))}
-                  />
-                  <span className="size-2 shrink-0 rounded-xs" style={{backgroundColor: layer.color}} />
-                  <span className="truncate text-zinc-700 dark:text-zinc-300">{layer.label}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Quick Jump Lists */}
-          <div className="rounded-lg bg-zinc-950/[0.02] p-3.5 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-            <div className="mb-2.5 flex items-center justify-between gap-1">
-              <div className="inline-flex rounded-lg bg-zinc-950/5 p-0.5 text-[11px] ring-1 ring-inset ring-zinc-950/10 dark:bg-white/5 dark:ring-white/10">
-                {[
-                  ['owned', `主房(${ownedRooms.length})`],
-                  ['alerts', `战情(${alertRooms.length})`],
-                  ['expand', `扩房(${expandCandidates.length})`],
-                ].map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setQuickTab(id)}
-                    className={cn(
-                      'rounded-md px-2 py-0.5 font-medium transition-colors',
-                      quickTab === id
-                        ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-800 dark:text-white'
-                        : 'text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white',
-                    )}
+          <Card className="gap-2.5 py-3.5 text-xs">
+            <CardHeader className="px-3.5">
+              <CardTitle className="flex items-center gap-1.5 text-xs font-semibold">
+                <Layers className="size-3.5 text-muted-foreground" />
+                <span>图层开关与图例</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="px-3.5">
+              <div className="grid grid-cols-2 gap-1.5">
+                {LAYER_CONFIG.map(layer => (
+                  <label
+                    key={layer.id}
+                    className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-muted/25 px-2 py-1.5 text-[11px] hover:bg-accent/40"
                   >
-                    {label}
-                  </button>
+                    <Checkbox
+                      data-empire-layer={layer.id}
+                      checked={Boolean(layers[layer.id])}
+                      onCheckedChange={checked => setLayers(prev => ({...prev, [layer.id]: Boolean(checked)}))}
+                    />
+                    <span className="size-2 shrink-0 rounded-xs" style={{backgroundColor: layer.color}} />
+                    <span className="truncate text-foreground">{layer.label}</span>
+                  </label>
                 ))}
               </div>
-            </div>
+            </CardContent>
+          </Card>
 
-            <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
-              {quickTab === 'owned' && (
-                ownedRooms.length ? ownedRooms.map(r => (
-                  <button
-                    key={r.roomName}
-                    type="button"
-                    onClick={() => focusRoom(r.roomName)}
-                    className={cn(
-                      'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left ring-1 ring-inset transition-colors',
-                      selectedRoom === r.roomName
-                        ? 'bg-emerald-500/10 ring-emerald-500/40'
-                        : 'bg-zinc-950/[0.02] ring-zinc-950/5 hover:bg-zinc-950/[0.04] dark:bg-white/[0.02] dark:ring-white/10 dark:hover:bg-white/[0.05]',
-                    )}
-                  >
-                    <span className="font-mono font-semibold text-zinc-950 dark:text-white">{r.roomName}</span>
-                    <span className="font-mono text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
-                      RCL{r.rcl}{r.mineral ? ` · ${r.mineral.type}` : ''}
-                    </span>
-                  </button>
-                )) : <div className="py-3 text-center text-zinc-500 dark:text-zinc-400">暂无己方主房</div>
-              )}
+          {/* Quick Jump Lists */}
+          <Card className="gap-2.5 py-3.5 text-xs">
+            <CardContent className="space-y-2.5 px-3.5">
+              <Tabs value={quickTab} onValueChange={setQuickTab}>
+                <TabsList className="w-full">
+                  <TabsTrigger value="owned" className="text-[11px]">主房({ownedRooms.length})</TabsTrigger>
+                  <TabsTrigger value="alerts" className="text-[11px]">战情({alertRooms.length})</TabsTrigger>
+                  <TabsTrigger value="expand" className="text-[11px]">扩房({expandCandidates.length})</TabsTrigger>
+                </TabsList>
+              </Tabs>
 
-              {quickTab === 'alerts' && (
-                alertRooms.length ? alertRooms.map(r => (
-                  <button
-                    key={r.roomName}
-                    type="button"
-                    onClick={() => focusRoom(r.roomName)}
-                    className={cn(
-                      'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left ring-1 ring-inset transition-colors',
-                      selectedRoom === r.roomName
-                        ? 'bg-rose-500/10 ring-rose-500/40'
-                        : 'bg-zinc-950/[0.02] ring-zinc-950/5 hover:bg-zinc-950/[0.04] dark:bg-white/[0.02] dark:ring-white/10 dark:hover:bg-white/[0.05]',
-                    )}
-                  >
-                    <span className="font-mono font-semibold text-rose-600 dark:text-rose-300">{r.roomName}</span>
-                    <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                      {r.hasInvaderCore ? '入侵核心' : r.enemySquads?.length ? `${r.enemySquads.length} 敌队` : '受袭'}
-                    </span>
-                  </button>
-                )) : <div className="py-3 text-center text-zinc-500 dark:text-zinc-400">当前无战情告警</div>
-              )}
+              <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
+                {quickTab === 'owned' && (
+                  ownedRooms.length ? ownedRooms.map(r => (
+                    <button
+                      key={r.roomName}
+                      type="button"
+                      onClick={() => focusRoom(r.roomName)}
+                      className={cn(
+                        'flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-left transition-colors',
+                        selectedRoom === r.roomName
+                          ? 'border-emerald-500/40 bg-emerald-500/10'
+                          : 'border-border bg-muted/25 hover:bg-accent/50',
+                      )}
+                    >
+                      <span className="font-mono font-semibold text-foreground">{r.roomName}</span>
+                      <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                        RCL{r.rcl}{r.mineral ? ` · ${r.mineral.type}` : ''}
+                      </span>
+                    </button>
+                  )) : <div className="py-3 text-center text-muted-foreground">暂无己方主房</div>
+                )}
 
-              {quickTab === 'expand' && (
-                expandCandidates.length ? expandCandidates.map(item => (
-                  <button
-                    key={item.roomName}
-                    type="button"
-                    onClick={() => focusRoom(item.roomName)}
-                    className={cn(
-                      'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left ring-1 ring-inset transition-colors',
-                      selectedRoom === item.roomName
-                        ? 'bg-emerald-500/10 ring-emerald-500/40'
-                        : 'bg-zinc-950/[0.02] ring-zinc-950/5 hover:bg-zinc-950/[0.04] dark:bg-white/[0.02] dark:ring-white/10 dark:hover:bg-white/[0.05]',
-                    )}
-                  >
-                    <span className="font-mono font-semibold text-zinc-950 dark:text-white">{item.roomName}</span>
-                    <span className="font-mono text-[11px] text-emerald-600 tabular-nums dark:text-emerald-400">
-                      {item.score.toFixed(2)}{item.mineral ? ` · ${item.mineral}` : ''}
-                    </span>
-                  </button>
-                )) : <div className="py-3 text-center text-zinc-500 dark:text-zinc-400">暂无扩房候选</div>
-              )}
-            </div>
-          </div>
+                {quickTab === 'alerts' && (
+                  alertRooms.length ? alertRooms.map(r => (
+                    <button
+                      key={r.roomName}
+                      type="button"
+                      onClick={() => focusRoom(r.roomName)}
+                      className={cn(
+                        'flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-left transition-colors',
+                        selectedRoom === r.roomName
+                          ? 'border-rose-500/40 bg-rose-500/10'
+                          : 'border-border bg-muted/25 hover:bg-accent/50',
+                      )}
+                    >
+                      <span className="font-mono font-semibold text-rose-600 dark:text-rose-400">{r.roomName}</span>
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {r.hasInvaderCore ? '入侵核心' : r.enemySquads?.length ? `${r.enemySquads.length} 敌队` : '受袭'}
+                      </span>
+                    </button>
+                  )) : <div className="py-3 text-center text-muted-foreground">当前无战情告警</div>
+                )}
+
+                {quickTab === 'expand' && (
+                  expandCandidates.length ? expandCandidates.map(item => (
+                    <button
+                      key={item.roomName}
+                      type="button"
+                      onClick={() => focusRoom(item.roomName)}
+                      className={cn(
+                        'flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-left transition-colors',
+                        selectedRoom === item.roomName
+                          ? 'border-emerald-500/40 bg-emerald-500/10'
+                          : 'border-border bg-muted/25 hover:bg-accent/50',
+                      )}
+                    >
+                      <span className="font-mono font-semibold text-foreground">{item.roomName}</span>
+                      <span className="font-mono text-[11px] text-emerald-600 tabular-nums dark:text-emerald-400">
+                        {item.score.toFixed(2)}{item.mineral ? ` · ${item.mineral}` : ''}
+                      </span>
+                    </button>
+                  )) : <div className="py-3 text-center text-muted-foreground">暂无扩房候选</div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
         </div>
       </div>
     </div>

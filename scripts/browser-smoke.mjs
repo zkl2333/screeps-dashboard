@@ -500,7 +500,20 @@ try {
   assert.equal(scrollMetrics.asideBottomDelta, 0, 'aside bottom must not move on scroll');
   assert.equal(scrollMetrics.bottomTopDelta, 0, 'sidebar bottom status top must not move on scroll');
   assert.equal(scrollMetrics.bottomBottomDelta, 0, 'sidebar bottom status bottom must not move on scroll');
-  await page.screenshot({path: join(artifactDir, 'catalyst-overview.png')});
+
+  await page.evaluate(() => { document.querySelector('main').scrollTop = 0; });
+  await page.waitForTimeout(100);
+  await page.screenshot({path: join(artifactDir, 'shadcn-overview-dark.png')});
+
+  // Toggle to light theme and verify contrast/layout, then switch back to dark
+  await page.getByRole('button', {name: '切换主题'}).click();
+  await page.waitForTimeout(150);
+  const lightThemeState = await page.evaluate(() => document.documentElement.classList.contains('dark'));
+  assert.equal(lightThemeState, false, 'Theme toggle must switch to light mode');
+  await page.screenshot({path: join(artifactDir, 'shadcn-overview-light.png')});
+  await page.getByRole('button', {name: '切换主题'}).click();
+  await page.waitForTimeout(120);
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('dark')), true, 'Theme toggle must restore dark mode');
 
   // Open RoomDetailDrawer and verify interactive 50x50 real map + hover probe
   await page.evaluate(() => { document.querySelector('main').scrollTop = 0; });
@@ -511,7 +524,7 @@ try {
   const mapBox = await page.locator('[data-interactive-map="true"] canvas').boundingBox();
   await page.mouse.move(mapBox.x + mapBox.width * 0.45, mapBox.y + mapBox.height * 0.45);
   await page.getByText(/\(\d+, \d+\)/).waitFor({timeout: 5_000});
-  await page.screenshot({path: join(artifactDir, 'catalyst-drawer.png')});
+  await page.screenshot({path: join(artifactDir, 'shadcn-drawer.png')});
 
   await page.locator('[data-drawer-tab="resources"]').click();
   await page.getByText('仓库与终端完整资源清单').waitFor({timeout: 10_000});
@@ -543,7 +556,7 @@ try {
   await page.getByText('SSE实时推送测试告警').waitFor({timeout: 10_000});
   await page.locator('[data-alert-id]').first().getByRole('button', {name: '确认'}).click();
   await page.locator('[data-alert-id]').first().getByText('已确认', {exact: true}).waitFor({timeout: 10_000});
-  await page.screenshot({path: join(artifactDir, 'catalyst-alerts.png')});
+  await page.screenshot({path: join(artifactDir, 'shadcn-alerts.png')});
   await page.locator('[data-alert-subtab="mutes"]').click();
   await page.getByPlaceholder('房间（如 E43N29）').fill('E44N28');
   await page.getByRole('button', {name: '添加静默规则'}).click();
@@ -573,7 +586,7 @@ try {
   assert.notEqual(zoomBefore, zoomAfter, 'Empire map zoom must update scale label');
   await page.locator('[data-empire-layer="resources"]').click();
   await page.waitForTimeout(300);
-  await page.screenshot({path: join(artifactDir, 'catalyst-empire-map.png')});
+  await page.screenshot({path: join(artifactDir, 'shadcn-empire-map.png')});
 
   // Click "在规划器中模拟此房" to jump to View 5 (Plan Sim) with real RoomPlanGenerator!
   await page.locator('[data-empire-sim-room="E43N29"]').click();
@@ -597,7 +610,7 @@ try {
   assert.equal(await page.locator('[data-plan-layer="core"]').isChecked(), false);
   assert.equal(await page.locator('[data-plan-layer="rampart"]').isChecked(), true);
   await page.waitForTimeout(150);
-  await page.screenshot({path: join(artifactDir, 'catalyst-plan-sim.png')});
+  await page.screenshot({path: join(artifactDir, 'shadcn-plan-sim.png')});
 
   // View 6: Live Console + SSE live log append
   await page.locator('[data-nav="console"]').click();
@@ -616,6 +629,8 @@ try {
   await page.getByText('CPU 与 Bucket 历史趋势').waitFor({timeout: 10_000});
   await page.locator('[data-time-window="7d"]').click();
   await page.getByText('SQLite 存储引擎状态').waitFor({timeout: 10_000});
+  await page.waitForTimeout(150);
+  await page.screenshot({path: join(artifactDir, 'shadcn-trends.png')});
 
   // View 8: Leaderboard Race (test keyboard '8', pills, focus highlight, unit switch, table toggle)
   await page.keyboard.press('8');
@@ -637,7 +652,7 @@ try {
   );
   assert.ok(lineOpacities.some(o => o === 1), 'Focused line must have opacity 1');
   assert.ok(lineOpacities.some(o => o < 0.5), 'Non-focused lines must dim');
-  await page.screenshot({path: join(artifactDir, 'catalyst-leaderboard.png')});
+  await page.screenshot({path: join(artifactDir, 'shadcn-leaderboard.png')});
 
   // Unfocus & switch units (/h and score)
   await page.locator('[data-player-pill="Kalgen"]').click();
@@ -668,7 +683,7 @@ try {
   await mobile.goto(baseUrl, {waitUntil: 'networkidle', timeout: 60_000});
   await mobile.locator('[data-room-card="shard2:E43N29"]').waitFor({timeout: 15_000});
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
-  await mobile.screenshot({path: join(artifactDir, 'catalyst-mobile.png')});
+  await mobile.screenshot({path: join(artifactDir, 'shadcn-mobile.png')});
 
   for (const navId of ['strategy', 'empire-map', 'plan-sim', 'leaderboard']) {
     await mobile.locator(`[data-mobile-nav="${navId}"]`).click();
@@ -677,7 +692,7 @@ try {
     assert.equal(overflow, 0, `Mobile horizontal overflow on ${navId}: ${overflow}`);
     if (navId === 'leaderboard') {
       await mobile.locator('[data-leaderboard-card="Kalgen"]').waitFor({timeout: 10_000});
-      await mobile.screenshot({path: join(artifactDir, 'catalyst-mobile-leaderboard.png')});
+      await mobile.screenshot({path: join(artifactDir, 'shadcn-leaderboard-mobile.png')});
     }
   }
   await mobile.close();
@@ -694,6 +709,11 @@ try {
     artifactDir,
     errors: [],
   }));
+} catch (err) {
+  if (errors.length) {
+    console.error('BROWSER_ERRORS:', errors);
+  }
+  throw err;
 } finally {
   await browser.close();
   notifier.stop();

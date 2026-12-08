@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
+import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select';
 import {Separator} from '@/components/ui/separator';
 import {SidebarTrigger} from '@/components/ui/sidebar';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -61,8 +62,23 @@ export function Topbar({
 
         <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
 
-        {/* Shard switcher pills */}
-        <div className="flex items-center gap-1 rounded-lg bg-muted/60 p-0.5">
+        {/* Mobile shard select */}
+        <div className="sm:hidden">
+          <Select value={selectedShard} onValueChange={onSelectShard}>
+            <SelectTrigger className="h-7 w-28 font-mono text-xs" aria-label="选择镜面">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">全部镜面</SelectItem>
+              {shards.map(shard => (
+                <SelectItem key={shard} value={shard}>{shard}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {/* Desktop/Tablet shard switcher pills */}
+        <div className="hidden items-center gap-1 rounded-lg bg-muted/60 p-0.5 sm:flex">
           <button
             type="button"
             onClick={() => onSelectShard('all')}

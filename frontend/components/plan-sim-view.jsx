@@ -1,22 +1,25 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
-  ArrowPathIcon,
-  BookmarkIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  ExclamationTriangleIcon,
-  MagnifyingGlassMinusIcon,
-  MagnifyingGlassPlusIcon,
-  MapIcon,
-  PlayIcon,
-  Square3Stack3DIcon,
-} from '@heroicons/react/16/solid';
-import {Badge} from './catalyst/badge.jsx';
-import {Button} from './catalyst/button.jsx';
-import {Checkbox} from './catalyst/checkbox.jsx';
-import {Input} from './catalyst/input.jsx';
-import {Select} from './catalyst/select.jsx';
-import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from './catalyst/table.jsx';
+  AlertTriangle,
+  Bookmark,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Map as MapIcon,
+  Play,
+  RefreshCw,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card';
+import {Checkbox} from '@/components/ui/checkbox';
+import {Input} from '@/components/ui/input';
+import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select';
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
+import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {api} from '../lib/api.js';
 import {EMPIRE_SHARDS, mergeEmpireShards} from '../lib/empire-map-helpers.js';
 import {
@@ -494,126 +497,117 @@ export function PlanSimView({
   return (
     <div className="space-y-4" data-view="plan-sim">
       {/* Top Input & Control Bar */}
-      <div className="rounded-lg bg-zinc-950/[0.02] p-3.5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-        <form
-          className="flex flex-wrap items-center gap-2"
-          onSubmit={e => {
-            e.preventDefault();
-            void runSimulation({shard: shardInput, room: roomInput, target: targetProfile, refresh: false});
-          }}
-        >
-          <div className="w-32">
+      <Card className="gap-2.5 py-3.5">
+        <CardContent className="px-4">
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={e => {
+              e.preventDefault();
+              void runSimulation({shard: shardInput, room: roomInput, target: targetProfile, refresh: false});
+            }}
+          >
             <Select
-              aria-label="选择分片"
-              data-plan-shard="true"
               value={shardInput}
-              onChange={e => {
-                const next = e.target.value;
+              onValueChange={next => {
                 setShardInput(next);
                 setTargetProfile(next === 'shardSeason' ? 'season11' : 'official');
               }}
-              className="font-mono"
             >
-              {shardOptions.map(s => (
-                <option key={s} value={s}>{s}</option>
-              ))}
+              <SelectTrigger className="w-32 font-mono" aria-label="选择分片" data-plan-shard="true">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {shardOptions.map(s => (
+                  <SelectItem key={s} value={s}>{s}</SelectItem>
+                ))}
+              </SelectContent>
             </Select>
-          </div>
 
-          <div className="w-48">
-            <Input
-              data-plan-room-input="true"
-              value={roomInput}
-              onChange={e => setRoomInput(e.target.value.toUpperCase())}
-              placeholder="房间名，如 E43N29 或 W3N16"
-              invalid={Boolean(roomInput && !roomValid)}
-              className="font-mono"
-            />
-          </div>
+            <div className="w-48">
+              <Input
+                data-plan-room-input="true"
+                value={roomInput}
+                onChange={e => setRoomInput(e.target.value.toUpperCase())}
+                placeholder="房间名，如 E43N29 或 W3N16"
+                aria-invalid={Boolean(roomInput && !roomValid)}
+                className="font-mono"
+              />
+            </div>
 
-          <div className="inline-flex rounded-lg bg-zinc-950/5 p-0.5 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/5 dark:ring-white/10">
-            {[
-              ['official', '正式服 official'],
-              ['season11', '赛季服 season11'],
-            ].map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                data-plan-target={val}
-                onClick={() => setTargetProfile(val)}
-                className={cn(
-                  'rounded-md px-2.5 py-1 font-medium transition-colors',
-                  targetProfile === val
-                    ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-800 dark:text-white'
-                    : 'text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white',
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+            <Tabs value={targetProfile} onValueChange={setTargetProfile}>
+              <TabsList>
+                <TabsTrigger value="official" data-plan-target="official">
+                  正式服 official
+                </TabsTrigger>
+                <TabsTrigger value="season11" data-plan-target="season11">
+                  赛季服 season11
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
 
-          <Button type="submit" disabled={loading || !roomValid} data-plan-run="true">
-            <PlayIcon data-slot="icon" />
-            <span>{loading ? '模拟中…' : '开始模拟'}</span>
-          </Button>
+            <Button type="submit" size="sm" disabled={loading || !roomValid} data-plan-run="true">
+              <Play className="size-3.5" />
+              <span>{loading ? '模拟中…' : '开始模拟'}</span>
+            </Button>
 
-          <Button
-            type="button"
-            outline
-            disabled={loading || !roomValid}
-            data-plan-refresh="true"
-            onClick={() => void runSimulation({shard: shardInput, room: roomInput, target: targetProfile, refresh: true})}
-          >
-            <ArrowPathIcon data-slot="icon" className={cn(loading && 'animate-spin')} />
-            <span>强制重算</span>
-          </Button>
-        </form>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={loading || !roomValid}
+              data-plan-refresh="true"
+              onClick={() => void runSimulation({shard: shardInput, room: roomInput, target: targetProfile, refresh: true})}
+            >
+              <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+              <span>强制重算</span>
+            </Button>
+          </form>
 
-        {/* Owned Room Quick Chips */}
-        {rooms.length > 0 && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-zinc-500 dark:text-zinc-400">己方房间快选：</span>
-            {rooms.slice(0, 12).map(r => (
-              <button
-                key={`${r.shard}:${r.name}`}
-                type="button"
-                data-plan-quick-room={`${r.shard}:${r.name}`}
-                onClick={() => {
-                  setShardInput(r.shard || defaultShard);
-                  setRoomInput(r.name);
-                  const nextTarget = r.shard === 'shardSeason' ? 'season11' : 'official';
-                  setTargetProfile(nextTarget);
-                  void runSimulation({shard: r.shard || defaultShard, room: r.name, target: nextTarget, refresh: false});
-                }}
-                className={cn(
-                  'rounded-md px-2 py-0.5 font-mono ring-1 ring-inset transition-colors',
-                  roomInput === r.name && shardInput === r.shard
-                    ? 'bg-zinc-950 text-white ring-zinc-950 dark:bg-white/15 dark:text-white dark:ring-white/25'
-                    : 'bg-zinc-950/[0.03] text-zinc-600 ring-zinc-950/10 hover:text-zinc-950 dark:bg-white/[0.03] dark:text-zinc-400 dark:ring-white/10 dark:hover:text-white',
-                )}
-              >
-                {r.shard}/{r.name}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+          {/* Owned Room Quick Chips */}
+          {rooms.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-muted-foreground">己方房间快选：</span>
+              {rooms.slice(0, 12).map(r => (
+                <button
+                  key={`${r.shard}:${r.name}`}
+                  type="button"
+                  data-plan-quick-room={`${r.shard}:${r.name}`}
+                  onClick={() => {
+                    setShardInput(r.shard || defaultShard);
+                    setRoomInput(r.name);
+                    const nextTarget = r.shard === 'shardSeason' ? 'season11' : 'official';
+                    setTargetProfile(nextTarget);
+                    void runSimulation({shard: r.shard || defaultShard, room: r.name, target: nextTarget, refresh: false});
+                  }}
+                  className={cn(
+                    'rounded-md border px-2 py-0.5 font-mono transition-colors',
+                    roomInput === r.name && shardInput === r.shard
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border bg-muted/35 text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {r.shard}/{r.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {error && (
-        <div className="flex items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-600 ring-1 ring-rose-500/25 dark:text-rose-300">
-          <ExclamationTriangleIcon className="size-4 shrink-0" />
-          <span>规划模拟异常：{error}</span>
-        </div>
+        <Alert variant="destructive">
+          <AlertTriangle />
+          <AlertDescription>规划模拟异常：{error}</AlertDescription>
+        </Alert>
       )}
 
       {/* Main Split: Left 50x50 HD Canvas + Right 4 Tool Cards */}
       {!simResult ? (
-        <div className="grid min-h-80 place-items-center rounded-lg border border-dashed border-zinc-950/15 bg-zinc-950/[0.02] p-8 text-center dark:border-white/10 dark:bg-white/[0.02]">
+        <div className="grid min-h-80 place-items-center rounded-xl border border-dashed border-border bg-card p-8 text-center">
           <div className="max-w-md space-y-2">
-            <MapIcon className="mx-auto size-8 text-zinc-400" />
-            <div className="text-sm font-semibold text-zinc-950 dark:text-white">沙盒房间基地规划模拟器</div>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            <MapIcon className="mx-auto size-8 text-muted-foreground" />
+            <div className="text-sm font-semibold text-foreground">沙盒房间基地规划模拟器</div>
+            <p className="text-xs text-muted-foreground">
               选择镜面、输入任意房间名（或点击上方己方房间芯片），点击「开始模拟」即可基于真实地形与能量源/矿物/控制器运行全量布局变体评分对比。
             </p>
           </div>
@@ -621,333 +615,351 @@ export function PlanSimView({
       ) : (
         <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_460px]">
           {/* Left Stage */}
-          <div className="flex flex-col gap-3 rounded-lg bg-zinc-950/[0.02] p-3.5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-950/5 pb-3 dark:border-white/10">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-mono text-sm font-semibold text-zinc-950 dark:text-white">
-                  {simResult.shard}/{simResult.roomName}
-                </span>
-                {simResult.winnerKey ? (
-                  <Badge color="emerald" data-plan-winner-badge="true">★ 胜出: {simResult.winnerKey}</Badge>
-                ) : (
-                  <Badge color="rose">无有效方案</Badge>
-                )}
-                <Badge color="sky">规划器 v{simResult.plannerVersion}</Badge>
-                <Badge color="zinc">{simResult.durationMs}ms</Badge>
-                <Badge color="zinc">{simResult.cached ? '缓存命中' : '实时计算'}</Badge>
-              </div>
+          <Card className="gap-3 py-3.5">
+            <CardContent className="space-y-3 px-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-sm font-semibold text-foreground">
+                    {simResult.shard}/{simResult.roomName}
+                  </span>
+                  {simResult.winnerKey ? (
+                    <Badge variant="success" data-plan-winner-badge="true">胜出: {simResult.winnerKey}</Badge>
+                  ) : (
+                    <Badge variant="destructive">无有效方案</Badge>
+                  )}
+                  <Badge variant="info">规划器 v{simResult.plannerVersion}</Badge>
+                  <Badge variant="secondary">{simResult.durationMs}ms</Badge>
+                  <Badge variant="outline">{simResult.cached ? '缓存命中' : '实时计算'}</Badge>
+                </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  type="button"
-                  outline
-                  disabled={variations.length === 0}
-                  onClick={() => setVariationIndex(i => (i - 1 + variations.length) % variations.length)}
-                  title="上一个变体"
-                >
-                  <ChevronLeftIcon data-slot="icon" />
-                </Button>
-                <div className="w-44">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    disabled={variations.length === 0}
+                    onClick={() => setVariationIndex(i => (i - 1 + variations.length) % variations.length)}
+                    title="上一个变体"
+                  >
+                    <ChevronLeft className="size-3.5" />
+                  </Button>
+
                   <Select
-                    aria-label="选择候选变体"
-                    data-plan-variation-select="true"
                     value={String(variationIndex)}
-                    onChange={e => setVariationIndex(Number(e.target.value))}
-                    className="font-mono"
+                    onValueChange={v => setVariationIndex(Number(v))}
                   >
-                    {variations.map((v, idx) => (
-                      <option key={v.key} value={String(idx)}>
-                        {v.isWinner ? '★ ' : ''}{v.key} ({v.score.toFixed(3)})
-                      </option>
-                    ))}
+                    <SelectTrigger className="w-44 font-mono" aria-label="选择候选变体" data-plan-variation-select="true">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {variations.map((v, idx) => (
+                        <SelectItem key={v.key} value={String(idx)}>
+                          {v.isWinner ? '★ ' : ''}{v.key} ({v.score.toFixed(3)})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
                   </Select>
-                </div>
-                <Button
-                  type="button"
-                  outline
-                  disabled={variations.length === 0}
-                  onClick={() => setVariationIndex(i => (i + 1) % variations.length)}
-                  title="下一个变体"
-                >
-                  <ChevronRightIcon data-slot="icon" />
-                </Button>
 
-                <div className="inline-flex items-center rounded-lg bg-zinc-950/5 p-0.5 ring-1 ring-inset ring-zinc-950/10 dark:bg-white/5 dark:ring-white/10">
-                  <button
+                  <Button
                     type="button"
-                    onClick={() => setCellSize(s => Math.max(8, s - 2))}
-                    className="rounded px-1.5 py-1 text-zinc-500 hover:bg-white hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
-                    title="缩小"
+                    variant="outline"
+                    size="icon-sm"
+                    disabled={variations.length === 0}
+                    onClick={() => setVariationIndex(i => (i + 1) % variations.length)}
+                    title="下一个变体"
                   >
-                    <MagnifyingGlassMinusIcon className="size-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCellSize(DEFAULT_CELL_SIZE)}
-                    className="min-w-11 px-1.5 font-mono text-[11px] text-zinc-950 tabular-nums dark:text-white"
-                    title="重置缩放"
-                  >
-                    {zoomPercent}%
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCellSize(s => Math.min(20, s + 2))}
-                    className="rounded px-1.5 py-1 text-zinc-500 hover:bg-white hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
-                    title="放大"
-                  >
-                    <MagnifyingGlassPlusIcon className="size-3.5" />
-                  </button>
+                    <ChevronRight className="size-3.5" />
+                  </Button>
+
+                  <div className="inline-flex items-center rounded-md border border-border bg-muted/50 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setCellSize(s => Math.max(8, s - 2))}
+                      className="rounded px-1.5 py-1 text-muted-foreground hover:bg-background hover:text-foreground"
+                      title="缩小"
+                    >
+                      <ZoomOut className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCellSize(DEFAULT_CELL_SIZE)}
+                      className="min-w-11 px-1.5 font-mono text-[11px] text-foreground tabular-nums"
+                      title="重置缩放"
+                    >
+                      {zoomPercent}%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCellSize(s => Math.min(20, s + 2))}
+                      className="rounded px-1.5 py-1 text-muted-foreground hover:bg-background hover:text-foreground"
+                      title="放大"
+                    >
+                      <ZoomIn className="size-3.5" />
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div className="flex justify-center overflow-auto rounded-lg bg-[#080b11] p-2 ring-1 ring-inset ring-zinc-950/15 dark:ring-white/10">
-              <canvas
-                ref={canvasRef}
-                data-plan-canvas="true"
-                className="block cursor-crosshair"
-                onMouseMove={e => {
-                  const tile = getTileFromPointer(e);
-                  if (!tile && !hoverTile) return;
-                  if (tile && hoverTile && tile.x === hoverTile.x && tile.y === hoverTile.y) return;
-                  setHoverTile(tile);
-                }}
-                onMouseLeave={() => setHoverTile(null)}
-                onClick={e => {
-                  const tile = getTileFromPointer(e);
-                  if (!tile) return;
-                  setPinnedTile(prev => (prev && prev.x === tile.x && prev.y === tile.y ? null : tile));
-                }}
-              />
-            </div>
+              <div className="flex justify-center overflow-auto rounded-lg border border-border bg-[#080b11] p-2">
+                <canvas
+                  ref={canvasRef}
+                  data-plan-canvas="true"
+                  className="block cursor-crosshair"
+                  onMouseMove={e => {
+                    const tile = getTileFromPointer(e);
+                    if (!tile && !hoverTile) return;
+                    if (tile && hoverTile && tile.x === hoverTile.x && tile.y === hoverTile.y) return;
+                    setHoverTile(tile);
+                  }}
+                  onMouseLeave={() => setHoverTile(null)}
+                  onClick={e => {
+                    const tile = getTileFromPointer(e);
+                    if (!tile) return;
+                    setPinnedTile(prev => (prev && prev.x === tile.x && prev.y === tile.y ? null : tile));
+                  }}
+                />
+              </div>
 
-            <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-zinc-950/5 pt-2 text-[11px] text-zinc-500 dark:border-white/10 dark:text-zinc-400">
-              <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#1f2530]" />平原</span>
-              <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#1d2d1c]" />沼泽</span>
-              <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#11151e] border border-white/15" />自然墙</span>
-              <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#388bfd]/30" />安全区</span>
-              <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#3fb950]" />主城墙</span>
-              <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#39c5cf]" />后排城墙</span>
-              <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#e3b341]" />罩顶城墙</span>
-              <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#f0883e]" />隔山堵墙</span>
-              <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#a371f7]" />防四连</span>
-              <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#7d8590]" />装饰墙</span>
-            </div>
-          </div>
+              <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-border pt-2 text-[11px] text-muted-foreground">
+                <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#1f2530]" />平原</span>
+                <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#1d2d1c]" />沼泽</span>
+                <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs border border-border bg-[#11151e]" />自然墙</span>
+                <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#388bfd]/30" />安全区</span>
+                <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#3fb950]" />主城墙</span>
+                <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#39c5cf]" />后排城墙</span>
+                <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#e3b341]" />罩顶城墙</span>
+                <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#f0883e]" />隔山堵墙</span>
+                <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#a371f7]" />防四连</span>
+                <span className="flex items-center gap-1"><span className="size-2.5 rounded-xs bg-[#7d8590]" />装饰墙</span>
+              </div>
+            </CardContent>
+          </Card>
 
           {/* Right 4 Tool Cards */}
           <div className="flex min-w-0 flex-col gap-3">
             {/* Card 1: 格点检查器 */}
-            <div
-              className="rounded-lg bg-zinc-950/[0.02] p-3.5 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10"
-              data-plan-inspector="true"
-            >
-              <div className="mb-2 flex items-center justify-between border-b border-zinc-950/5 pb-2 dark:border-white/10">
-                <div className="flex items-center gap-1.5 font-semibold text-zinc-950 dark:text-white">
-                  <BookmarkIcon className={cn('size-3.5', pinnedTile ? 'text-amber-400' : 'text-zinc-400')} />
-                  <span>格点检查器</span>
-                  <span className="text-[11px] font-normal text-zinc-500 dark:text-zinc-400">
-                    {pinnedTile ? '（已锁定）' : '（悬停查看，点击锁定）'}
-                  </span>
+            <Card className="gap-2 py-3.5 text-xs" data-plan-inspector="true">
+              <CardHeader className="border-b border-border px-3.5 pb-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Bookmark className={cn('size-3.5', pinnedTile ? 'text-amber-500' : 'text-muted-foreground')} />
+                    <span>格点检查器</span>
+                    <span className="text-[11px] font-normal text-muted-foreground">
+                      {pinnedTile ? '（已锁定）' : '（悬停查看，点击锁定）'}
+                    </span>
+                  </CardTitle>
+                  {pinnedTile && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-plan-unpin="true"
+                      onClick={() => setPinnedTile(null)}
+                    >
+                      取消锁定
+                    </Button>
+                  )}
                 </div>
-                {pinnedTile && (
-                  <Button
-                    type="button"
-                    outline
-                    data-plan-unpin="true"
-                    onClick={() => setPinnedTile(null)}
-                  >
-                    取消锁定
-                  </Button>
+              </CardHeader>
+              <CardContent className="px-3.5">
+                {inspectedInfo ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+                      <span className="text-muted-foreground">
+                        坐标: <strong className="text-sky-600 dark:text-sky-400">({inspectedInfo.x}, {inspectedInfo.y})</strong>
+                      </span>
+                      <span className="text-muted-foreground">
+                        地形: <strong className="text-foreground">{inspectedInfo.terrainLabel}</strong>
+                      </span>
+                      {inspectedInfo.inherent && (
+                        <span className="text-muted-foreground">
+                          固有: <strong className="text-amber-600 dark:text-amber-400">{inspectedInfo.inherent}</strong>
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {inspectedInfo.tags.length ? inspectedInfo.tags.map(tag => (
+                        <span
+                          key={tag}
+                          className={cn('rounded border px-1.5 py-0.5 font-mono text-[11px]', classifyPlanTagTone(tag))}
+                        >
+                          {tag}
+                        </span>
+                      )) : <span className="text-muted-foreground">该格无规划标签</span>}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-muted-foreground">
+                    将鼠标移至左侧地图格点，查看坐标、地形与全部规划标签。
+                  </div>
                 )}
-              </div>
-
-              {inspectedInfo ? (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
-                    <span className="text-zinc-500 dark:text-zinc-400">
-                      坐标: <strong className="text-sky-600 dark:text-sky-400">({inspectedInfo.x}, {inspectedInfo.y})</strong>
-                    </span>
-                    <span className="text-zinc-500 dark:text-zinc-400">
-                      地形: <strong className="text-zinc-950 dark:text-white">{inspectedInfo.terrainLabel}</strong>
-                    </span>
-                    {inspectedInfo.inherent && (
-                      <span className="text-zinc-500 dark:text-zinc-400">
-                        固有: <strong className="text-amber-600 dark:text-amber-300">{inspectedInfo.inherent}</strong>
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {inspectedInfo.tags.length ? inspectedInfo.tags.map(tag => (
-                      <span
-                        key={tag}
-                        className={cn('rounded border px-1.5 py-0.5 font-mono text-[11px]', classifyPlanTagTone(tag))}
-                      >
-                        {tag}
-                      </span>
-                    )) : <span className="text-zinc-500 dark:text-zinc-400">该格无规划标签</span>}
-                  </div>
-                </div>
-              ) : (
-                <div className="text-zinc-500 dark:text-zinc-400">
-                  将鼠标移至左侧地图格点，查看坐标、地形与全部规划标签。
-                </div>
-              )}
-            </div>
+              </CardContent>
+            </Card>
 
             {/* Card 2: 图层过滤 */}
-            <div className="rounded-lg bg-zinc-950/[0.02] p-3.5 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-              <div className="mb-2.5 flex items-center justify-between border-b border-zinc-950/5 pb-2 dark:border-white/10">
-                <div className="flex items-center gap-1.5 font-semibold text-zinc-950 dark:text-white">
-                  <Square3Stack3DIcon className="size-4 text-zinc-400" />
-                  <span>图层过滤</span>
-                </div>
-                <div className="flex gap-1">
-                  <button
-                    type="button"
-                    data-plan-preset="all"
-                    onClick={() => setLayers(getLayerPreset('all'))}
-                    className="rounded bg-zinc-950/5 px-2 py-0.5 text-[11px] text-zinc-700 ring-1 ring-zinc-950/10 hover:text-zinc-950 dark:bg-white/5 dark:text-zinc-300 dark:ring-white/10 dark:hover:text-white"
-                  >
-                    全显
-                  </button>
-                  <button
-                    type="button"
-                    data-plan-preset="defense"
-                    onClick={() => setLayers(getLayerPreset('defense'))}
-                    className="rounded bg-zinc-950/5 px-2 py-0.5 text-[11px] text-zinc-700 ring-1 ring-zinc-950/10 hover:text-zinc-950 dark:bg-white/5 dark:text-zinc-300 dark:ring-white/10 dark:hover:text-white"
-                  >
-                    仅防线
-                  </button>
-                  <button
-                    type="button"
-                    data-plan-preset="core"
-                    onClick={() => setLayers(getLayerPreset('core'))}
-                    className="rounded bg-zinc-950/5 px-2 py-0.5 text-[11px] text-zinc-700 ring-1 ring-zinc-950/10 hover:text-zinc-950 dark:bg-white/5 dark:text-zinc-300 dark:ring-white/10 dark:hover:text-white"
-                  >
-                    核心结构
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                {PLANNER_LAYER_DEFS.map(def => (
-                  <div
-                    key={def.id}
-                    className="flex items-center justify-between gap-1.5 rounded-md bg-zinc-950/[0.02] px-2 py-1.5 text-[11px] ring-1 ring-inset ring-zinc-950/5 dark:bg-white/[0.02] dark:ring-white/10"
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <Checkbox
-                        color="sky"
-                        data-plan-layer={def.id}
-                        checked={Boolean(layers[def.id])}
-                        onChange={checked => setLayers(prev => ({...prev, [def.id]: checked}))}
-                      />
-                      <span className="size-2.5 shrink-0 rounded-xs" style={{backgroundColor: def.color}} />
-                      <span className="truncate text-zinc-700 dark:text-zinc-300">{def.label}</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-zinc-500 tabular-nums dark:text-zinc-400">
-                      {def.countFn(counts, simResult)}
-                    </span>
+            <Card className="gap-2.5 py-3.5 text-xs">
+              <CardHeader className="border-b border-border px-3.5 pb-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Layers className="size-3.5 text-muted-foreground" />
+                    <span>图层过滤</span>
+                  </CardTitle>
+                  <div className="flex gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-plan-preset="all"
+                      onClick={() => setLayers(getLayerPreset('all'))}
+                    >
+                      全显
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-plan-preset="defense"
+                      onClick={() => setLayers(getLayerPreset('defense'))}
+                    >
+                      仅防线
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-plan-preset="core"
+                      onClick={() => setLayers(getLayerPreset('core'))}
+                    >
+                      核心结构
+                    </Button>
                   </div>
-                ))}
-              </div>
-            </div>
+                </div>
+              </CardHeader>
+              <CardContent className="px-3.5">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {PLANNER_LAYER_DEFS.map(def => (
+                    <label
+                      key={def.id}
+                      className="flex cursor-pointer items-center justify-between gap-1.5 rounded-md border border-border bg-muted/25 px-2 py-1.5 text-[11px] hover:bg-accent/40"
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <Checkbox
+                          data-plan-layer={def.id}
+                          checked={Boolean(layers[def.id])}
+                          onCheckedChange={checked => setLayers(prev => ({...prev, [def.id]: Boolean(checked)}))}
+                        />
+                        <span className="size-2.5 shrink-0 rounded-xs" style={{backgroundColor: def.color}} />
+                        <span className="truncate text-foreground">{def.label}</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                        {def.countFn(counts, simResult)}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
 
             {/* Card 3: 当前变体统计 */}
-            <div className="rounded-lg bg-zinc-950/[0.02] p-3.5 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-              <div className="mb-2.5 flex items-center justify-between border-b border-zinc-950/5 pb-2 dark:border-white/10">
-                <span className="font-semibold text-zinc-950 dark:text-white">当前变体统计</span>
-                <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {activeVariation ? `${activeVariation.key} · ${activeVariation.fastFiller ? '快填' : '标准'}` : '—'}
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {[
-                  ['母巢 / 塔', `${counts.spawn || 0} / ${counts.tower || 0}`],
-                  ['扩展', `${counts.extension || 0}`],
-                  ['主城墙', `${counts.rampart || 0}`],
-                  ['后排 / 罩顶', `${counts['rampart.backline'] || 0} / ${counts['rampart.cover'] || 0}`],
-                  ['隔山 / 防四连', `${counts['wall.blocker'] || 0} / ${counts['wall.quad'] || 0}`],
-                  ['道路 / 安全区', `${counts.road || 0} / ${counts.safe || 0}`],
-                  ['实验室 / Link', `${counts.lab || 0} / ${counts.link || 0}`],
-                  ['仓库 / 终端', `${counts.storage || 0} / ${counts.terminal || 0}`],
-                  ['工厂 / 核弹井', `${counts.factory || 0} / ${counts.nuker || 0}`],
-                ].map(([label, val]) => (
-                  <div key={label} className="rounded-md bg-zinc-950/[0.02] px-2 py-1.5 ring-1 ring-inset ring-zinc-950/5 dark:bg-white/[0.02] dark:ring-white/10">
-                    <div className="text-[10px] text-zinc-500 dark:text-zinc-400">{label}</div>
-                    <div className="font-mono text-xs font-semibold text-zinc-950 tabular-nums dark:text-white">{val}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <Card className="gap-2.5 py-3.5 text-xs">
+              <CardHeader className="border-b border-border px-3.5 pb-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-xs font-semibold">当前变体统计</CardTitle>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {activeVariation ? `${activeVariation.key} · ${activeVariation.fastFiller ? '快填' : '标准'}` : '—'}
+                  </span>
+                </div>
+              </CardHeader>
+              <CardContent className="px-3.5">
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    ['母巢 / 塔', `${counts.spawn || 0} / ${counts.tower || 0}`],
+                    ['扩展', `${counts.extension || 0}`],
+                    ['主城墙', `${counts.rampart || 0}`],
+                    ['后排 / 罩顶', `${counts['rampart.backline'] || 0} / ${counts['rampart.cover'] || 0}`],
+                    ['隔山 / 防四连', `${counts['wall.blocker'] || 0} / ${counts['wall.quad'] || 0}`],
+                    ['道路 / 安全区', `${counts.road || 0} / ${counts.safe || 0}`],
+                    ['实验室 / Link', `${counts.lab || 0} / ${counts.link || 0}`],
+                    ['仓库 / 终端', `${counts.storage || 0} / ${counts.terminal || 0}`],
+                    ['工厂 / 核弹井', `${counts.factory || 0} / ${counts.nuker || 0}`],
+                  ].map(([label, val]) => (
+                    <div key={label} className="rounded-md border border-border bg-muted/25 px-2 py-1.5">
+                      <div className="text-[10px] text-muted-foreground">{label}</div>
+                      <div className="font-mono text-xs font-semibold text-foreground tabular-nums">{val}</div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
 
             {/* Card 4: 候选变体评分对比表 */}
-            <div className="rounded-lg bg-zinc-950/[0.02] p-3.5 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/[0.025] dark:ring-white/10">
-              <div className="mb-2.5 flex items-center justify-between border-b border-zinc-950/5 pb-2 dark:border-white/10">
-                <span className="font-semibold text-zinc-950 dark:text-white">候选变体评分对比</span>
-                <span className="font-mono text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
-                  {simResult.succeededCount} 成功 / {simResult.failedCount} 失败
-                </span>
-              </div>
-              <div className="max-h-72 overflow-auto rounded-lg ring-1 ring-inset ring-zinc-950/10 dark:ring-white/10">
-                <Table dense bleed className="text-[11px]">
-                  <TableHead>
-                    <TableRow>
-                      <TableHeader className="px-2 py-1.5">变体</TableHeader>
-                      <TableHeader className="px-2 py-1.5">状态</TableHeader>
-                      {SCORE_KEYS.map(([k, label]) => (
-                        <TableHeader key={k} className="px-1.5 py-1.5 text-right">{label}</TableHeader>
+            <Card className="gap-2.5 py-3.5 text-xs">
+              <CardHeader className="border-b border-border px-3.5 pb-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-xs font-semibold">候选变体评分对比</CardTitle>
+                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {simResult.succeededCount} 成功 / {simResult.failedCount} 失败
+                  </span>
+                </div>
+              </CardHeader>
+              <CardContent className="px-3.5">
+                <div className="max-h-72 overflow-auto rounded-lg border border-border">
+                  <Table className="text-[11px]">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="px-2 py-1.5">变体</TableHead>
+                        <TableHead className="px-2 py-1.5">状态</TableHead>
+                        {SCORE_KEYS.map(([k, label]) => (
+                          <TableHead key={k} className="px-1.5 py-1.5 text-right">{label}</TableHead>
+                        ))}
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {variations.map((v, idx) => (
+                        <TableRow
+                          key={v.key}
+                          data-plan-variation-row={v.key}
+                          onClick={() => setVariationIndex(idx)}
+                          className={cn(
+                            'cursor-pointer font-mono tabular-nums',
+                            idx === variationIndex && 'bg-emerald-500/15',
+                          )}
+                        >
+                          <TableCell className="px-2 py-1.5 font-semibold whitespace-nowrap">
+                            {v.isWinner ? '★ ' : ''}{v.key}
+                          </TableCell>
+                          <TableCell className="px-2 py-1.5 whitespace-nowrap">
+                            <Badge variant={v.valid ? 'success' : 'destructive'} className="whitespace-nowrap">
+                              {v.valid ? '有效' : '无效'}
+                            </Badge>
+                          </TableCell>
+                          {SCORE_KEYS.map(([k]) => {
+                            const val = v.scoreBreakdown?.[k];
+                            const isBest = typeof val === 'number' && Math.abs(val - bestScoreByCol[k]) < 1e-9 && variations.length > 1;
+                            return (
+                              <TableCell
+                                key={k}
+                                className={cn('px-1.5 py-1.5 text-right', isBest && 'font-bold text-emerald-600 dark:text-emerald-400')}
+                              >
+                                {typeof val === 'number' ? val.toFixed(k === 'refill' ? 2 : 3) : '—'}
+                              </TableCell>
+                            );
+                          })}
+                        </TableRow>
                       ))}
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {variations.map((v, idx) => (
-                      <TableRow
-                        key={v.key}
-                        data-plan-variation-row={v.key}
-                        onClick={() => setVariationIndex(idx)}
-                        className={cn(
-                          'cursor-pointer font-mono tabular-nums',
-                          idx === variationIndex
-                            ? 'bg-emerald-500/15'
-                            : 'hover:bg-zinc-950/[0.03] dark:hover:bg-white/[0.04]',
-                        )}
-                      >
-                        <TableCell className="px-2 py-1.5 font-semibold whitespace-nowrap">
-                          {v.isWinner ? '★ ' : ''}{v.key}
-                        </TableCell>
-                        <TableCell className="px-2 py-1.5 whitespace-nowrap">
-                          <Badge color={v.valid ? 'emerald' : 'rose'} className="whitespace-nowrap">
-                            {v.valid ? '有效' : '无效'}
-                          </Badge>
-                        </TableCell>
-                        {SCORE_KEYS.map(([k]) => {
-                          const val = v.scoreBreakdown?.[k];
-                          const isBest = typeof val === 'number' && Math.abs(val - bestScoreByCol[k]) < 1e-9 && variations.length > 1;
-                          return (
-                            <TableCell
-                              key={k}
-                              className={cn('px-1.5 py-1.5 text-right', isBest && 'font-bold text-emerald-600 dark:text-emerald-400')}
-                            >
-                              {typeof val === 'number' ? val.toFixed(k === 'refill' ? 2 : 3) : '—'}
-                            </TableCell>
-                          );
-                        })}
-                      </TableRow>
-                    ))}
-                    {(simResult.failedVariations || []).map(fv => (
-                      <TableRow key={`fail-${fv.key}`} className="text-zinc-500 opacity-70 dark:text-zinc-400">
-                        <TableCell className="px-2 py-1.5 font-mono">✕ {fv.key}</TableCell>
-                        <TableCell colSpan={SCORE_KEYS.length + 1} className="px-2 py-1.5">
-                          失败：{fv.failedStep}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </div>
+                      {(simResult.failedVariations || []).map(fv => (
+                        <TableRow key={`fail-${fv.key}`} className="text-muted-foreground opacity-70">
+                          <TableCell className="px-2 py-1.5 font-mono">✕ {fv.key}</TableCell>
+                          <TableCell colSpan={SCORE_KEYS.length + 1} className="px-2 py-1.5">
+                            失败：{fv.failedStep}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </CardContent>
+            </Card>
           </div>
         </div>
       )}
