@@ -253,3 +253,50 @@ test('ScreepsWsClient subscribeChannel manages refcounting, safe dispatch, and r
   assert.equal(sock2.sent.includes('unsubscribe room:shard2/E43N29'), true);
   client.stop();
 });
+
+test('parseScreepsWsFrame parses mapVisual frames (string and null) while keeping non-mapVisual object guard', () => {
+  const jsonl = '{"t":"t","text":"母巢压力58%","x":2,"y":45,"n":"E43N28","s":{"fontSize":5,"align":"left","color":"#80ff80"}}\n';
+  const withShard = parseScreepsWsFrame(
+    JSON.stringify(['mapVisual:u123/shard2', jsonl]),
+  );
+  assert.deepEqual(withShard, [{
+    type: 'mapVisual',
+    channel: 'mapVisual:u123/shard2',
+    userId: 'u123',
+    shard: 'shard2',
+    payload: jsonl,
+  }]);
+
+  const nullPayload = parseScreepsWsFrame(
+    JSON.stringify(['mapVisual:u123/shardSeason', null]),
+  );
+  assert.deepEqual(nullPayload, [{
+    type: 'mapVisual',
+    channel: 'mapVisual:u123/shardSeason',
+    userId: 'u123',
+    shard: 'shardSeason',
+    payload: null,
+  }]);
+
+  const noShard = parseScreepsWsFrame(
+    JSON.stringify(['mapVisual:u123', jsonl]),
+    'shard0',
+  );
+  assert.deepEqual(noShard, [{
+    type: 'mapVisual',
+    channel: 'mapVisual:u123',
+    userId: 'u123',
+    shard: 'shard0',
+    payload: jsonl,
+  }]);
+
+  // Non-mapVisual channels still reject string or null payloads
+  assert.deepEqual(parseScreepsWsFrame(JSON.stringify(['room:shard2/E1N1', 'bad'])), [{
+    type: 'unknown',
+    raw: JSON.stringify(['room:shard2/E1N1', 'bad']),
+  }]);
+  assert.deepEqual(parseScreepsWsFrame(JSON.stringify(['roomMap2:shard2/E1N1', null])), [{
+    type: 'unknown',
+    raw: JSON.stringify(['roomMap2:shard2/E1N1', null]),
+  }]);
+});

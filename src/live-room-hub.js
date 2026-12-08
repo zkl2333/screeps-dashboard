@@ -1,4 +1,4 @@
-import {formatRoomChannel, formatRoomMapChannel, normalizeRoomMap2Payload, applyRoomDelta} from './live-room-state.js';
+import {formatMapVisualChannel, formatRoomChannel, formatRoomMapChannel, normalizeRoomMap2Payload, applyRoomDelta} from './live-room-state.js';
 import {isValidRoomName, isValidShard, isValidTerrainString, SUPPORTED_SHARDS} from './screeps-routing.js';
 
 const USERNAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -43,6 +43,9 @@ export class LiveRoomHub {
     this.mapPools = new Map();
     this.mapClients = new Set();
     this.mapCache = new Map();
+
+    this.mapVisualPools = new Map();
+    this.mapVisualCache = new Map();
 
     this.roomPools = new Map();
     this.roomClients = new Set();
@@ -109,7 +112,141 @@ export class LiveRoomHub {
     }
   }
 
-  subscribeMapRooms({shard = this.defaultShard, rooms, onEvent} = {}) {
+  #handleMapVisualFrame(shard, frame) {
+    const pool = this.mapVisualPools.get(shard);
+    if (!pool) return;
+
+    const visual = typeof frame?.payload === 'string' ? frame.payload : null;
+    const updatedAt = frame?.receivedAt || new Date(this.now()).toISOString();
+    this.mapVisualCache.set(shard, {visual, updatedAt});
+
+    const data = {
+      shard,
+      visual,
+      selfUserId: this.#resolveSelfUserId(shard),
+      updatedAt,
+    };
+
+    for (const client of [...pool.clients]) {
+      this.#safeEmit(client, 'map_visual', data);
+    }
+  }
+
+  #attachMapVisualChannel(pool) {
+    if (!pool || pool.wsUnsubscribe || pool.resolving || !this.wsClient?.subscribeChannel) return;
+    const subscribeWithUserId = userId => {
+      if (this.closed || pool.clients.size === 0 || pool.wsUnsubscribe) return;
+      // Screeps single-shard private servers omit shard from mapVisual channel when defaultShard is empty,
+      // while multi-shard servers use mapVisual:<userId>/<shard>.
+      const channel = formatMapVisualChannel(userId, pool.shard);
+      pool.channel = channel;
+      pool.wsUnsubscribe = this.wsClient.subscribeChannel(channel, frame => {
+        this.#handleMapVisualFrame(pool.shard, frame);
+      });
+    };
+
+    const userId = this.#resolveSelfUserId(pool.shard);
+    if (userId) {
+      subscribeWithUserId(userId);
+      return;
+    }
+    if (this.api?.get) {
+      pool.resolving = true;
+      void this.api.get('/api/auth/me')
+        .then(me => {
+          pool.resolving = false;
+          if (me?._id) {
+            if (this.wsClient && !this.wsClient.userId) {
+              this.wsClient.userId = me._id;
+            }
+            subscribeWithUserId(me._id);
+          }
+        })
+        .catch(error => {
+          pool.resolving = false;
+          this.logger?.warn?.(`Failed to resolve userId for mapVisual (${pool.shard}): ${error?.message || error}`);
+        });
+    }
+  }
+
+  subscribeMapVisual({shard = this.defaultShard, onEvent} = {}) {
+    if (this.closed) throw makeHttpError(503, 'LiveRoomHub is closed');
+    const resolvedShard = shard || this.defaultShard;
+    this.#assertValidShard(resolvedShard);
+    if (typeof onEvent !== 'function') {
+      throw makeHttpError(400, 'onEvent callback is required');
+    }
+
+    let pool = this.mapVisualPools.get(resolvedShard);
+    if (!pool) {
+      pool = {
+        shard: resolvedShard,
+        channel: null,
+        clients: new Set(),
+        graceTimer: null,
+        wsUnsubscribe: null,
+        resolving: false,
+      };
+      this.mapVisualPools.set(resolvedShard, pool);
+    }
+
+    if (pool.graceTimer) {
+      clearTimeout(pool.graceTimer);
+      pool.graceTimer = null;
+    }
+
+    const client = {
+      shard: resolvedShard,
+      onEvent,
+      active: true,
+    };
+    pool.clients.add(client);
+    this.#attachMapVisualChannel(pool);
+
+    const cached = this.mapVisualCache.get(resolvedShard);
+    if (cached) {
+      this.#safeEmit(client, 'map_visual', {
+        shard: resolvedShard,
+        visual: cached.visual,
+        selfUserId: this.#resolveSelfUserId(resolvedShard),
+        updatedAt: cached.updatedAt,
+      });
+    }
+
+    const unsubscribe = () => {
+      if (!client.active) return;
+      client.active = false;
+      pool.clients.delete(client);
+
+      if (pool.clients.size === 0 && !pool.graceTimer) {
+        const releasePool = () => {
+          pool.graceTimer = null;
+          if (pool.clients.size > 0) return;
+          try {
+            pool.wsUnsubscribe?.();
+          } catch {
+            // ignore unsubscribe errors
+          }
+          pool.wsUnsubscribe = null;
+          this.mapVisualPools.delete(resolvedShard);
+        };
+
+        if (this.unsubscribeGraceMs <= 0) {
+          releasePool();
+        } else {
+          pool.graceTimer = setTimeout(releasePool, this.unsubscribeGraceMs);
+          pool.graceTimer.unref?.();
+        }
+      }
+    };
+
+    return {
+      shard: resolvedShard,
+      unsubscribe,
+    };
+  }
+
+  subscribeMapRooms({shard = this.defaultShard, rooms, includeMapVisual = false, onEvent} = {}) {
     if (this.closed) throw makeHttpError(503, 'LiveRoomHub is closed');
     const resolvedShard = shard || this.defaultShard;
     this.#assertValidShard(resolvedShard);
@@ -132,7 +269,7 @@ export class LiveRoomHub {
       }
     }
 
-    if (deduped.length === 0) {
+    if (deduped.length === 0 && !includeMapVisual) {
       throw makeHttpError(400, 'At least one valid room is required');
     }
 
@@ -191,10 +328,15 @@ export class LiveRoomHub {
       this.#safeEmit(client, 'map_snapshot', payload);
     }
 
+    const mapVisualSub = includeMapVisual
+      ? this.subscribeMapVisual({shard: resolvedShard, onEvent})
+      : null;
+
     const unsubscribe = () => {
       if (!client.active) return;
       client.active = false;
       this.mapClients.delete(client);
+      mapVisualSub?.unsubscribe();
 
       for (const room of selectedRooms) {
         const key = `${resolvedShard}/${room}`;
@@ -228,6 +370,7 @@ export class LiveRoomHub {
       shard: resolvedShard,
       rooms: selectedRooms,
       truncated,
+      includeMapVisual: Boolean(includeMapVisual),
       unsubscribe,
     };
   }
@@ -463,11 +606,17 @@ export class LiveRoomHub {
   }
 
   getStatus() {
+    let mapVisualClients = 0;
+    for (const pool of this.mapVisualPools.values()) {
+      mapVisualClients += pool.clients.size;
+    }
     return {
       wsAuthenticated: Boolean(this.wsClient?.authenticated),
       activeMapChannels: this.mapPools.size,
+      activeMapVisualChannels: this.mapVisualPools.size,
       activeRoomChannels: this.roomPools.size,
       mapClients: this.mapClients.size,
+      mapVisualClients,
       roomClients: this.roomClients.size,
       activeRooms: [...this.roomPools.keys()],
     };
@@ -486,6 +635,19 @@ export class LiveRoomHub {
         // ignore
       }
     }
+    for (const pool of this.mapVisualPools.values()) {
+      if (pool.graceTimer) {
+        clearTimeout(pool.graceTimer);
+        pool.graceTimer = null;
+      }
+      try {
+        pool.wsUnsubscribe?.();
+      } catch {
+        // ignore
+      }
+      for (const c of pool.clients) c.active = false;
+      pool.clients.clear();
+    }
     for (const pool of this.roomPools.values()) {
       try {
         pool.wsUnsubscribe?.();
@@ -494,6 +656,7 @@ export class LiveRoomHub {
       }
     }
     this.mapPools.clear();
+    this.mapVisualPools.clear();
     this.roomPools.clear();
     for (const c of this.mapClients) c.active = false;
     for (const c of this.roomClients) c.active = false;

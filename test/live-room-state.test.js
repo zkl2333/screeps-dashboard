@@ -2,19 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyRoomDelta,
+  formatMapVisualChannel,
   formatRoomChannel,
   formatRoomMapChannel,
   mergeObjectPatch,
   normalizeRoomMap2Payload,
 } from '../src/live-room-state.js';
 
-test('formatRoomMapChannel and formatRoomChannel handle optional shard', () => {
+test('formatRoomMapChannel, formatRoomChannel, and formatMapVisualChannel handle optional shard', () => {
   assert.equal(formatRoomMapChannel('shard2', 'E43N29'), 'roomMap2:shard2/E43N29');
   assert.equal(formatRoomMapChannel('', 'E43N29'), 'roomMap2:E43N29');
   assert.equal(formatRoomMapChannel(null, 'W3N16'), 'roomMap2:W3N16');
 
   assert.equal(formatRoomChannel('shardX', 'E49N32'), 'room:shardX/E49N32');
   assert.equal(formatRoomChannel(undefined, 'E49N32'), 'room:E49N32');
+
+  assert.equal(formatMapVisualChannel('u1', 'shard2'), 'mapVisual:u1/shard2');
+  assert.equal(formatMapVisualChannel('u1', ''), 'mapVisual:u1');
+  assert.equal(formatMapVisualChannel('u1', null), 'mapVisual:u1');
 });
 
 test('mergeObjectPatch deep-merges nested objects and strips null tombstones without mutating inputs', () => {

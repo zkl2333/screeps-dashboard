@@ -234,3 +234,63 @@ test('LiveRoomHub getUserBadgeSvg validates username, fetches SVG, and caches wi
   assert.equal(fetchCount, 1);
   hub.close();
 });
+
+test('LiveRoomHub subscribeMapVisual shares one WS subscription per shard, caches latest visual, and supports empty-rooms map-stream', async () => {
+  const wsClient = createFakeWsClient({userId: 'u-mv'});
+  const hub = new LiveRoomHub({
+    wsClient,
+    defaultShard: 'shard2',
+    maxMapRoomsPerClient: 2,
+    unsubscribeGraceMs: 40,
+  });
+
+  const eventsA = [];
+  const subA = hub.subscribeMapVisual({
+    shard: 'shard2',
+    onEvent: evt => eventsA.push(evt),
+  });
+  assert.deepEqual(wsClient.subscribeCalls, ['mapVisual:u-mv/shard2']);
+
+  // Second client on same shard reuses single upstream subscription
+  const eventsB = [];
+  const subB = hub.subscribeMapVisual({
+    shard: 'shard2',
+    onEvent: evt => eventsB.push(evt),
+  });
+  assert.equal(wsClient.subscribeCalls.length, 1);
+  assert.equal(hub.getStatus().activeMapVisualChannels, 1);
+
+  const line = '{"t":"t","text":"hi","x":10,"y":10,"n":"E43N29"}\n';
+  wsClient.emitFrame('mapVisual:u-mv/shard2', line);
+  assert.equal(eventsA.length, 1);
+  assert.equal(eventsA[0].event, 'map_visual');
+  assert.equal(eventsA[0].data.visual, line);
+  assert.equal(eventsB.length, 1);
+
+  // New subscriber receives cached visual immediately, and subscribeMapRooms with includeMapVisual=true allows rooms: []
+  const eventsC = [];
+  const subC = hub.subscribeMapRooms({
+    shard: 'shard2',
+    rooms: [],
+    includeMapVisual: true,
+    onEvent: evt => eventsC.push(evt),
+  });
+  assert.deepEqual(subC.rooms, []);
+  assert.equal(eventsC.length, 1);
+  assert.equal(eventsC[0].event, 'map_visual');
+  assert.equal(eventsC[0].data.visual, line);
+
+  // Null payload (e.g. season server with nothing drawn) updates cache and clears visual
+  wsClient.emitFrame('mapVisual:u-mv/shard2', null);
+  assert.equal(eventsC[1].event, 'map_visual');
+  assert.equal(eventsC[1].data.visual, null);
+
+  // Unsubscribe all -> grace period before upstream unsubscribe
+  subA.unsubscribe();
+  subB.unsubscribe();
+  subC.unsubscribe();
+  assert.equal(wsClient.unsubscribeCalls.length, 0);
+  await new Promise(resolve => setTimeout(resolve, 65));
+  assert.deepEqual(wsClient.unsubscribeCalls, ['mapVisual:u-mv/shard2']);
+  hub.close();
+});

@@ -1,3 +1,5 @@
+import {formatRoomNameFromCoords, parseRoomNameCoords} from './live-room-helpers.js';
+
 export const OFFICIAL_EMPIRE_SHARDS = ['shard2', 'shard3', 'shardX', 'shard0', 'shard1'];
 export const SEASON_EMPIRE_SHARDS = ['shardSeason'];
 export const EMPIRE_SHARDS = ['shard2', 'shard3', 'shardX', 'shardSeason', 'shard0', 'shard1'];
@@ -31,6 +33,139 @@ export const STATUS_LABELS = Object.freeze({
 });
 
 export const LIVE_MAP_MIN_CELL_PX = 36;
+export const EMPIRE_MIN_CELL_PX = 10;
+export const EMPIRE_MAX_CELL_PX = 2500;
+export const SEAMLESS_LIVE_ENTER_CELL_PX = 260;
+export const SEAMLESS_LIVE_EXIT_CELL_PX = 220;
+export const SEAMLESS_SWITCH_MARGIN_RATIO = 0.15;
+
+export function computeViewportCenterWorld({
+  pan = {offsetX: 0, offsetY: 0},
+  cellPx = 0,
+  canvasWidth = 0,
+  canvasHeight = 0,
+  rulerLeft = 42,
+  rulerTop = 26,
+} = {}) {
+  if (!Number.isFinite(cellPx) || cellPx <= 0) return null;
+  if (!Number.isFinite(canvasWidth) || !Number.isFinite(canvasHeight)) return null;
+  if (canvasWidth <= rulerLeft || canvasHeight <= rulerTop) return null;
+
+  const offsetX = Number.isFinite(pan?.offsetX) ? pan.offsetX : (Number.isFinite(pan?.x) ? pan.x : 0);
+  const offsetY = Number.isFinite(pan?.offsetY) ? pan.offsetY : (Number.isFinite(pan?.y) ? pan.y : 0);
+
+  const centerScreenX = rulerLeft + (canvasWidth - rulerLeft) / 2;
+  const centerScreenY = rulerTop + (canvasHeight - rulerTop) / 2;
+  const wx = (centerScreenX - offsetX) / cellPx;
+  const wy = (centerScreenY - offsetY) / cellPx;
+  const roomX = Math.floor(wx);
+  const roomY = Math.floor(wy);
+  const roomName = formatRoomNameFromCoords(roomX, roomY);
+  return {wx, wy, roomX, roomY, roomName};
+}
+
+export function computeRoomScreenRect({
+  roomName = null,
+  wx = null,
+  wy = null,
+  pan = {offsetX: 0, offsetY: 0},
+  cellPx = 0,
+} = {}) {
+  if (!Number.isFinite(cellPx) || cellPx <= 0) return null;
+  let resolvedWx = Number.isFinite(wx) ? wx : null;
+  let resolvedWy = Number.isFinite(wy) ? wy : null;
+  if (resolvedWx === null || resolvedWy === null) {
+    const parsed = parseRoomNameCoords(roomName);
+    if (!parsed) return null;
+    resolvedWx = parsed.wx;
+    resolvedWy = parsed.wy;
+  }
+  const offsetX = Number.isFinite(pan?.offsetX) ? pan.offsetX : (Number.isFinite(pan?.x) ? pan.x : 0);
+  const offsetY = Number.isFinite(pan?.offsetY) ? pan.offsetY : (Number.isFinite(pan?.y) ? pan.y : 0);
+  return {
+    wx: resolvedWx,
+    wy: resolvedWy,
+    x: offsetX + resolvedWx * cellPx,
+    y: offsetY + resolvedWy * cellPx,
+    width: cellPx,
+    height: cellPx,
+    tilePx: cellPx / 50,
+  };
+}
+
+export function computeFitRoomInViewportCamera({
+  roomName = null,
+  wx = null,
+  wy = null,
+  canvasWidth = 800,
+  canvasHeight = 600,
+  rulerLeft = 42,
+  rulerTop = 26,
+  padding = 16,
+  minCellPx = SEAMLESS_LIVE_ENTER_CELL_PX,
+  maxCellPx = EMPIRE_MAX_CELL_PX,
+} = {}) {
+  let resolvedWx = Number.isFinite(wx) ? wx : null;
+  let resolvedWy = Number.isFinite(wy) ? wy : null;
+  if (resolvedWx === null || resolvedWy === null) {
+    const parsed = parseRoomNameCoords(roomName);
+    if (!parsed) return null;
+    resolvedWx = parsed.wx;
+    resolvedWy = parsed.wy;
+  }
+  const safeW = Math.max(rulerLeft + 100, Number.isFinite(canvasWidth) ? canvasWidth : 800);
+  const safeH = Math.max(rulerTop + 100, Number.isFinite(canvasHeight) ? canvasHeight : 600);
+  const availW = Math.max(100, safeW - rulerLeft - padding * 2);
+  const availH = Math.max(100, safeH - rulerTop - padding * 2);
+  const cellPx = Math.max(minCellPx, Math.min(maxCellPx, Math.floor(Math.min(availW, availH))));
+  return {
+    cellPx,
+    offsetX: rulerLeft + (safeW - rulerLeft) / 2 - (resolvedWx + 0.5) * cellPx,
+    offsetY: rulerTop + (safeH - rulerTop) / 2 - (resolvedWy + 0.5) * cellPx,
+  };
+}
+
+export function resolveSeamlessZoomFocus({
+  currentFocusRoom = null,
+  pan = {offsetX: 0, offsetY: 0},
+  cellPx = 0,
+  canvasWidth = 0,
+  canvasHeight = 0,
+  rulerLeft = 42,
+  rulerTop = 26,
+  enterThreshold = SEAMLESS_LIVE_ENTER_CELL_PX,
+  exitThreshold = SEAMLESS_LIVE_EXIT_CELL_PX,
+  switchMarginRatio = SEAMLESS_SWITCH_MARGIN_RATIO,
+} = {}) {
+  if (!Number.isFinite(cellPx) || cellPx <= 0) return null;
+
+  if (!currentFocusRoom) {
+    if (cellPx < enterThreshold) return null;
+    const center = computeViewportCenterWorld({pan, cellPx, canvasWidth, canvasHeight, rulerLeft, rulerTop});
+    return center?.roomName || null;
+  }
+
+  if (cellPx < exitThreshold) return null;
+
+  const center = computeViewportCenterWorld({pan, cellPx, canvasWidth, canvasHeight, rulerLeft, rulerTop});
+  if (!center || !center.roomName) return currentFocusRoom;
+  if (center.roomName === currentFocusRoom) return currentFocusRoom;
+
+  const cur = parseRoomNameCoords(currentFocusRoom);
+  if (!cur) return center.roomName;
+
+  const dxOut = center.wx < cur.wx
+    ? cur.wx - center.wx
+    : (center.wx > cur.wx + 1 ? center.wx - (cur.wx + 1) : 0);
+  const dyOut = center.wy < cur.wy
+    ? cur.wy - center.wy
+    : (center.wy > cur.wy + 1 ? center.wy - (cur.wy + 1) : 0);
+
+  if (Math.max(dxOut, dyOut) >= switchMarginRatio) {
+    return center.roomName;
+  }
+  return currentFocusRoom;
+}
 
 export function formatWorldX(wx) {
   return wx < 0 ? `W${-wx - 1}` : `E${wx}`;

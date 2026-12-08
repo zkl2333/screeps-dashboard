@@ -489,15 +489,37 @@ export function createHttpServer({
         const shard = url.searchParams.get('shard') || publicConfig.defaultShard;
         const rawRooms = url.searchParams.get('rooms') || '';
         const rooms = rawRooms.split(',').map(item => item.trim()).filter(Boolean);
+        const mapVisualParam = url.searchParams.get('mapVisual');
+        const includeMapVisual = mapVisualParam === '1' || mapVisualParam === 'true';
         startLiveSseStream(
           request,
           response,
           liveSseClosers,
-          onEvent => liveRoomHub.subscribeMapRooms({shard, rooms, onEvent}),
+          onEvent => liveRoomHub.subscribeMapRooms({shard, rooms, includeMapVisual, onEvent}),
           sub => ({
             shard: sub.shard,
             rooms: sub.rooms,
             truncated: sub.truncated,
+            includeMapVisual: sub.includeMapVisual,
+            ws: getWsStatus?.() || null,
+            selfUserId: liveRoomHub.wsClient?.userId || null,
+            time: new Date().toISOString(),
+          }),
+        );
+        return;
+      }
+
+      if (path === '/api/live/map-visual/stream') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'}, {Allow: 'GET'});
+        if (!liveRoomHub) return sendJson(response, 503, {error: 'Live room service unavailable'});
+        const shard = url.searchParams.get('shard') || publicConfig.defaultShard;
+        startLiveSseStream(
+          request,
+          response,
+          liveSseClosers,
+          onEvent => liveRoomHub.subscribeMapVisual({shard, onEvent}),
+          sub => ({
+            shard: sub.shard,
             ws: getWsStatus?.() || null,
             selfUserId: liveRoomHub.wsClient?.userId || null,
             time: new Date().toISOString(),

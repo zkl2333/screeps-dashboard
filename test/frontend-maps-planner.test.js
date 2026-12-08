@@ -10,12 +10,18 @@ import {
 } from '../frontend/lib/terrain-cache.js';
 import {buildRoomMapObjectIndex, describeRoomTile} from '../frontend/lib/room-map.js';
 import {
+  computeFitRoomInViewportCamera,
   computeRoomBounds,
+  computeRoomScreenRect,
   computeVisibleRoomsForLiveStream,
+  EMPIRE_MAX_CELL_PX,
   formatWorldX,
   formatWorldY,
   mergeEmpireShards,
   resolveInitialEmpireShard,
+  resolveSeamlessZoomFocus,
+  SEAMLESS_LIVE_ENTER_CELL_PX,
+  SEAMLESS_LIVE_EXIT_CELL_PX,
 } from '../frontend/lib/empire-map-helpers.js';
 import {
   buildTileTagIndex,
@@ -164,4 +170,104 @@ test('plan-sim-helpers builds tile tag index, presets, and room validation', () 
     },
   });
   assert.deepEqual(idx.get(25 * 50 + 25), ['rampart', 'spawn']);
+});
+
+test('seamless zoom state machine handles enter threshold, hysteresis band, cross-room drag margin, and fit camera', () => {
+  const width = 1042;
+  const height = 626;
+  // Center of drawable area (rulerLeft=42, rulerTop=26): (542, 326)
+  // Put center at E43N29 (wx=43, wy=-30 -> center wx=43.5, wy=-29.5)
+  const centerCamAt = (cellPx, wx = 43.5, wy = -29.5) => ({
+    cellPx,
+    pan: {
+      offsetX: 542 - wx * cellPx,
+      offsetY: 326 - wy * cellPx,
+    },
+  });
+
+  // Below enter threshold -> stays null
+  const below = centerCamAt(SEAMLESS_LIVE_ENTER_CELL_PX - 1);
+  assert.equal(resolveSeamlessZoomFocus({
+    currentFocusRoom: null,
+    pan: below.pan,
+    cellPx: below.cellPx,
+    canvasWidth: width,
+    canvasHeight: height,
+  }), null);
+
+  // At enter threshold -> enters E43N29
+  const atEnter = centerCamAt(SEAMLESS_LIVE_ENTER_CELL_PX);
+  assert.equal(resolveSeamlessZoomFocus({
+    currentFocusRoom: null,
+    pan: atEnter.pan,
+    cellPx: atEnter.cellPx,
+    canvasWidth: width,
+    canvasHeight: height,
+  }), 'E43N29');
+
+  // Inside hysteresis band (between exit and enter) -> stays active if already focused, stays null if not
+  const midHyst = centerCamAt(SEAMLESS_LIVE_EXIT_CELL_PX);
+  assert.equal(resolveSeamlessZoomFocus({
+    currentFocusRoom: 'E43N29',
+    pan: midHyst.pan,
+    cellPx: midHyst.cellPx,
+    canvasWidth: width,
+    canvasHeight: height,
+  }), 'E43N29');
+  assert.equal(resolveSeamlessZoomFocus({
+    currentFocusRoom: null,
+    pan: midHyst.pan,
+    cellPx: midHyst.cellPx,
+    canvasWidth: width,
+    canvasHeight: height,
+  }), null);
+
+  // Below exit threshold -> exits back to null
+  const belowExit = centerCamAt(SEAMLESS_LIVE_EXIT_CELL_PX - 1);
+  assert.equal(resolveSeamlessZoomFocus({
+    currentFocusRoom: 'E43N29',
+    pan: belowExit.pan,
+    cellPx: belowExit.cellPx,
+    canvasWidth: width,
+    canvasHeight: height,
+  }), null);
+
+  // Drag barely past East border (wx = 44.05, only 5% into E44N29) -> keeps E43N29 due to 15% border margin
+  const bareCross = centerCamAt(500, 44.05, -29.5);
+  assert.equal(resolveSeamlessZoomFocus({
+    currentFocusRoom: 'E43N29',
+    pan: bareCross.pan,
+    cellPx: bareCross.cellPx,
+    canvasWidth: width,
+    canvasHeight: height,
+  }), 'E43N29');
+
+  // Drag firmly past East border (wx = 44.20, 20% into E44N29) -> switches to E44N29
+  const firmCross = centerCamAt(500, 44.2, -29.5);
+  assert.equal(resolveSeamlessZoomFocus({
+    currentFocusRoom: 'E43N29',
+    pan: firmCross.pan,
+    cellPx: firmCross.cellPx,
+    canvasWidth: width,
+    canvasHeight: height,
+  }), 'E44N29');
+
+  // computeFitRoomInViewportCamera centers room and satisfies enter threshold
+  const fit = computeFitRoomInViewportCamera({
+    roomName: 'E43N29',
+    canvasWidth: width,
+    canvasHeight: height,
+  });
+  assert.ok(fit.cellPx >= SEAMLESS_LIVE_ENTER_CELL_PX && fit.cellPx <= EMPIRE_MAX_CELL_PX);
+  const rect = computeRoomScreenRect({roomName: 'E43N29', pan: fit, cellPx: fit.cellPx});
+  assert.ok(Math.abs((rect.x + rect.width / 2) - 542) < 1e-6);
+  assert.ok(Math.abs((rect.y + rect.height / 2) - 326) < 1e-6);
+  assert.equal(rect.tilePx, fit.cellPx / 50);
+  assert.equal(resolveSeamlessZoomFocus({
+    currentFocusRoom: null,
+    pan: fit,
+    cellPx: fit.cellPx,
+    canvasWidth: width,
+    canvasHeight: height,
+  }), 'E43N29');
 });

@@ -31,6 +31,10 @@ export function formatRoomChannel(shard, room) {
   return shard ? `room:${shard}/${room}` : `room:${room}`;
 }
 
+export function formatMapVisualChannel(userId, shard) {
+  return shard ? `mapVisual:${userId}/${shard}` : `mapVisual:${userId}`;
+}
+
 export function mergeObjectPatch(prev, patch) {
   if (patch === null) return null;
   if (!isPlainObject(patch)) {

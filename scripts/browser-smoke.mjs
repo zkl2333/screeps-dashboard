@@ -403,6 +403,12 @@ const mockWsClient = {
       fn({channel, payload, receivedAt: new Date().toISOString()});
     }
   },
+  emitMapVisual(shard, payload) {
+    const channel = `mapVisual:${USER_ID}/${shard}`;
+    for (const fn of liveChannelListeners.get(channel) || []) {
+      fn({channel, payload, receivedAt: new Date().toISOString()});
+    }
+  },
 };
 
 function makeLiveRoomWsObjects(roomName, spawnX = 25, spawnY = 25) {
@@ -720,7 +726,7 @@ try {
   await page.locator('[data-empire-live-status="active"]').waitFor({timeout: 10_000});
   const snapshotReqsAfterZoom = empireSnapshotRequests;
 
-  // Inject mock roomMap2 update for E43N29 and verify live units render without refetching snapshot
+  // Inject mock roomMap2 + MapVisual updates for E43N29 and verify live units render without refetching snapshot
   mockWsClient.emitRoomMap('shard2', 'E43N29', {
     w: [[10, 10], [10, 11]],
     r: [[24, 24], [24, 25], [25, 24]],
@@ -730,6 +736,8 @@ try {
     '2': [[12, 12]],
     enemy1: [[30, 30]],
   });
+  mockWsClient.emitMapVisual('shard2', '{"t":"t","text":"母巢压力58%","x":2,"y":45,"n":"E43N29","s":{"fontSize":5,"align":"left","color":"#80ff80"}}\n{"t":"c","x":25,"y":25,"n":"E43N29","s":{"fill":"#facc15","radius":4}}\n');
+  await page.locator('[data-empire-map-visual-status="active"]').waitFor({timeout: 10_000});
   await page.waitForTimeout(250);
   assert.equal(empireSnapshotRequests, snapshotReqsAfterZoom, 'Live zoom/SSE updates must not refetch empire snapshot');
 
@@ -744,9 +752,10 @@ try {
   await page.locator('[data-empire-live-status="active"]').waitFor({timeout: 10_000});
   page.off('request', countEmpireSnapshot);
 
-  // Enter 1:1 Live Room View from Empire Map for E43N29
+  // Enter same-canvas 1:1 Live Room focus mode from Empire Map for E43N29
   await page.locator('[data-empire-live-room="E43N29"]').click();
-  await page.locator('[data-view="live-room"][data-live-room="E43N29"]').waitFor({timeout: 15_000});
+  await page.locator('[data-view="empire-map"][data-live-room="E43N29"]').waitFor({timeout: 15_000});
+  await page.locator('[data-live-stage-layer="true"]').waitFor({timeout: 15_000});
 
   // Wait for SSE room-stream subscription then emit initial frame (without gameTime, with decorations) + tick delta
   await page.waitForTimeout(250);
@@ -782,7 +791,7 @@ try {
 
   // Click tile (24, 23) where C_Worker_1 creep stands -> verify right inspector shows creep detail
   const tileClickPt = await page.evaluate(() => {
-    const vp = document.querySelector('[data-live-viewport="true"]');
+    const vp = document.querySelector('[data-empire-canvas="true"]').parentElement;
     const rect = vp.getBoundingClientRect();
     const ox = Number(vp.dataset.cameraOffsetX);
     const oy = Number(vp.dataset.cameraOffsetY);
@@ -803,9 +812,9 @@ try {
   await page.getByRole('button', {name: '切换主题'}).click();
   await page.waitForTimeout(120);
 
-  // Jump to East neighbor room E44N29
+  // Jump to East neighbor room E44N29 on the same canvas
   await page.locator('[data-live-neighbor="E"]').click();
-  await page.locator('[data-view="live-room"][data-live-room="E44N29"]').waitFor({timeout: 10_000});
+  await page.locator('[data-view="empire-map"][data-live-room="E44N29"]').waitFor({timeout: 10_000});
   await page.waitForTimeout(200);
   mockWsClient.emitRoom('shard2', 'E44N29', {
     gameTime: SHARD_TIMES.shard2 + 2,
@@ -816,13 +825,13 @@ try {
   });
   await page.locator('[data-live-tick="true"]').getByText(/78,497,172/).waitFor({timeout: 10_000});
 
-  // Press Esc to return to Empire Map and verify pan/zoom state preserved
+  // Press Esc to return to Empire Map and verify pan/zoom state preserved & stage unmounted
   await page.keyboard.press('Escape');
-  await page.locator('[data-view="live-room"]').waitFor({state: 'detached', timeout: 10_000});
+  await page.locator('[data-live-stage-layer="true"]').waitFor({state: 'detached', timeout: 10_000});
   assert.equal(await page.locator('[data-empire-zoom-label="true"]').textContent(), zoomAfter);
 
-  // Click "在规划器中模拟此房" to jump to View 5 (Plan Sim) with real RoomPlanGenerator!
-  await page.locator('[data-empire-sim-room="E43N29"]').click();
+  // Click "在规划器中模拟此房" (currently E44N29 after neighbor jump) to jump to View 5 (Plan Sim)
+  await page.locator('[data-empire-sim-room="E44N29"]').click();
   await page.locator('[data-view="plan-sim"]').waitFor({timeout: 10_000});
   await page.locator('[data-plan-winner-badge="true"]').waitFor({timeout: 30_000});
   assert.ok(planSimRequests.some(r => r.status === 200), 'Real /api/plan-sim must succeed');
@@ -929,9 +938,10 @@ try {
     }
   }
 
-  // Mobile deep-link check for 1:1 live room view
+  // Mobile deep-link check for same-canvas 1:1 live room view
   await mobile.goto(`${baseUrl}/?view=empire-map&shard=shard2&liveRoom=E43N29`, {waitUntil: 'networkidle', timeout: 60_000});
-  await mobile.locator('[data-view="live-room"][data-live-room="E43N29"]').waitFor({timeout: 15_000});
+  await mobile.locator('[data-view="empire-map"][data-live-room="E43N29"]').waitFor({timeout: 15_000});
+  await mobile.locator('[data-live-stage-layer="true"]').waitFor({timeout: 15_000});
   await mobile.waitForTimeout(200);
   const liveMobileOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.equal(liveMobileOverflow, 0, `Mobile horizontal overflow on live-room: ${liveMobileOverflow}`);

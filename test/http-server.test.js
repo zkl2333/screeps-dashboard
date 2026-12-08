@@ -207,6 +207,27 @@ test('serves /api/live/map-stream, /api/live/room-stream, /api/live/badge, /api/
       const mapUpdate = mapEvents.find(e => e.event === 'map_update');
       assert.deepEqual(mapUpdate.data.map.users['u-live'], [[25, 25]]);
 
+      // map-visual/stream SSE (works without rooms even at far zoom)
+      const mvPromise = readSseUntil(
+        `${base}/api/live/map-visual/stream?shard=shard2`,
+        evts => evts.some(e => e.event === 'map_visual'),
+      );
+      await new Promise(resolve => setTimeout(resolve, 25));
+      const mvLine = '{"t":"t","text":"测试","x":10,"y":10,"n":"E43N29"}\n';
+      wsClient.emit('mapVisual:u-live/shard2', mvLine);
+      const mvEvents = await mvPromise;
+      assert.equal(mvEvents[0].event, 'connected');
+      assert.equal(mvEvents[0].data.shard, 'shard2');
+      const mvEvt = mvEvents.find(e => e.event === 'map_visual');
+      assert.equal(mvEvt.data.visual, mvLine);
+
+      // map-stream with mapVisual=1 and empty rooms also succeeds and replays cached map_visual
+      const mvMapEvents = await readSseUntil(
+        `${base}/api/live/map-stream?shard=shard2&mapVisual=1`,
+        evts => evts.some(e => e.event === 'map_visual'),
+      );
+      assert.equal(mvMapEvents.find(e => e.event === 'map_visual')?.data?.visual, mvLine);
+
       // room-stream SSE
       const roomPromise = readSseUntil(
         `${base}/api/live/room-stream?shard=shard2&room=E43N29`,

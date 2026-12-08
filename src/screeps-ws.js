@@ -42,7 +42,25 @@ export function parseScreepsWsFrame(rawText, defaultShard = 'shard0') {
       const parsed = JSON.parse(text);
       if (!Array.isArray(parsed) || parsed.length < 2) return [{type: 'unknown', raw: text}];
       const [channel, payload] = parsed;
-      if (typeof channel !== 'string' || !payload || typeof payload !== 'object') {
+      if (typeof channel !== 'string') {
+        return [{type: 'unknown', raw: text}];
+      }
+
+      const mapVisualMatch = channel.match(/^mapVisual:([^/]+)(?:\/([^/]+))?$/);
+      if (mapVisualMatch) {
+        if (payload !== null && typeof payload !== 'string') {
+          return [{type: 'unknown', raw: text}];
+        }
+        return [{
+          type: 'mapVisual',
+          channel,
+          userId: mapVisualMatch[1],
+          shard: mapVisualMatch[2] || defaultShard,
+          payload: typeof payload === 'string' ? payload : null,
+        }];
+      }
+
+      if (!payload || typeof payload !== 'object') {
         return [{type: 'unknown', raw: text}];
       }
 
@@ -326,7 +344,7 @@ export class ScreepsWsClient {
           void this.onConsole?.({...frame, receivedAt: nowIso});
         } else if (frame.type === 'cpu') {
           void this.onCpu?.({...frame, receivedAt: nowIso});
-        } else if (frame.type === 'roomMap2' || frame.type === 'room' || frame.type === 'channel') {
+        } else if (frame.type === 'roomMap2' || frame.type === 'room' || frame.type === 'mapVisual' || frame.type === 'channel') {
           this.#dispatchChannelFrame(frame, nowIso);
         }
       }
