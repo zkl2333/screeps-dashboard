@@ -1,57 +1,23 @@
 import {
-  ArrowPathIcon,
-  MagnifyingGlassIcon,
-  MoonIcon,
-  SignalIcon,
-  SignalSlashIcon,
-  SunIcon,
-} from '@heroicons/react/16/solid';
-import {Badge} from './catalyst/badge.jsx';
-import {Button} from './catalyst/button.jsx';
-import {Navbar, NavbarDivider, NavbarItem, NavbarSection, NavbarSpacer} from './catalyst/navbar.jsx';
-import {formatTimeShort, formatUpdated} from '../lib/format.js';
-import {getServerBadgeMeta, resolveServerKind} from '../lib/leaderboard-helpers.js';
-import {cn} from '../lib/utils.js';
-
-export function MobileNavbar({
-  loading = false,
-  onRefresh,
-  onOpenCommandPalette,
-  theme = 'dark',
-  onToggleTheme,
-  serverConfig = null,
-}) {
-  const serverBadge = getServerBadgeMeta(resolveServerKind(serverConfig));
-  return (
-    <Navbar>
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="grid size-6 shrink-0 place-items-center rounded-md bg-zinc-950 text-[10px] font-semibold text-white dark:bg-white/10">
-          SC
-        </span>
-        <span className="truncate text-sm font-semibold text-zinc-950 dark:text-white">
-          帝国指挥台
-        </span>
-        <Badge color={serverBadge.color} className="shrink-0 text-[10px]/4">
-          {serverBadge.label}
-        </Badge>
-      </div>
-      <NavbarSpacer />
-      <NavbarSection className="gap-1">
-        <NavbarItem onClick={onOpenCommandPalette} aria-label="打开命令面板">
-          <MagnifyingGlassIcon />
-        </NavbarItem>
-        <NavbarItem onClick={onRefresh} disabled={loading} aria-label="刷新数据">
-          <ArrowPathIcon className={cn(loading && 'animate-spin')} />
-        </NavbarItem>
-        <NavbarItem onClick={onToggleTheme} aria-label="切换主题">
-          {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-        </NavbarItem>
-      </NavbarSection>
-    </Navbar>
-  );
-}
+  ChevronRight,
+  Moon,
+  Radio,
+  RefreshCw,
+  Search,
+  Sun,
+} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {Separator} from '@/components/ui/separator';
+import {SidebarTrigger} from '@/components/ui/sidebar';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {NAV_ITEMS} from '@/components/app-sidebar';
+import {formatTimeShort, formatUpdated} from '@/lib/format';
+import {getServerBadgeMeta, resolveServerKind} from '@/lib/leaderboard-helpers';
+import {cn} from '@/lib/utils';
 
 export function Topbar({
+  activeView = 'overview',
   shards = [],
   selectedShard = 'all',
   onSelectShard,
@@ -69,133 +35,153 @@ export function Topbar({
 }) {
   const hbMap = new Map(heartbeats.map(h => [h.shard, h]));
   const wsAuthenticated = Boolean(wsStatus?.authenticated);
-  const serverBadge = getServerBadgeMeta(resolveServerKind(serverConfig));
+  const serverKind = resolveServerKind(serverConfig);
+  const serverBadge = getServerBadgeMeta(serverKind);
+  const currentNav = NAV_ITEMS.find(n => n.id === activeView);
 
   return (
-    <header className="sticky top-0 z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-zinc-950/5 bg-white/95 px-4 py-2.5 backdrop-blur lg:px-6 dark:border-white/10 dark:bg-zinc-900/95">
-      {/* Dynamic Shard Switcher */}
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
-        <Badge color={serverBadge.color} className="mr-1 shrink-0" data-topbar-server-badge="true">
-          {serverBadge.label}
-        </Badge>
-        <button
-          type="button"
-          onClick={() => onSelectShard('all')}
-          className={cn(
-            'shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition-colors',
-            selectedShard === 'all'
-              ? 'bg-zinc-950 text-white ring-zinc-950 dark:bg-white/10 dark:text-white dark:ring-white/20'
-              : 'bg-transparent text-zinc-600 ring-zinc-950/10 hover:bg-zinc-950/5 hover:text-zinc-950 dark:text-zinc-400 dark:ring-white/10 dark:hover:bg-white/5 dark:hover:text-white',
-          )}
-        >
-          全部镜面
-        </button>
+    <header className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/95 px-3 backdrop-blur lg:px-6">
+      {/* Left: Mobile trigger + Breadcrumb + Shard Switcher */}
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+        <SidebarTrigger />
 
-        {shards.map(shard => {
-          const hb = hbMap.get(shard);
-          const active = selectedShard === shard;
-          const dotColor = hb?.state === 'down'
-            ? 'bg-rose-500'
-            : hb?.state === 'suspect'
-              ? 'bg-amber-500'
-              : 'bg-emerald-500';
-          return (
-            <button
-              key={shard}
-              type="button"
-              onClick={() => onSelectShard(active ? 'all' : shard)}
-              className={cn(
-                'flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs ring-1 ring-inset transition-colors',
-                active
-                  ? 'bg-zinc-950 text-white ring-zinc-950 dark:bg-white/10 dark:text-white dark:ring-white/20'
-                  : 'bg-transparent text-zinc-600 ring-zinc-950/10 hover:bg-zinc-950/5 hover:text-zinc-950 dark:text-zinc-400 dark:ring-white/10 dark:hover:bg-white/5 dark:hover:text-white',
-              )}
-            >
-              <span className={cn('size-1.5 rounded-full', dotColor)} />
-              <span className="font-mono font-semibold">{shard}</span>
-              {hb?.lastGameTick != null && (
-                <span className="hidden font-mono text-[11px] opacity-70 tabular-nums lg:inline">
-                  #{hb.lastGameTick.toLocaleString('zh-CN')}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Right Status & Actions (Desktop focused, mobile uses MobileNavbar for icon actions) */}
-      <div className="hidden shrink-0 items-center gap-2 lg:flex">
-        {/* SSE + Upstream WS Indicator */}
-        <div
-          className="flex items-center gap-2 rounded-lg bg-zinc-950/[0.03] px-2.5 py-1 text-xs ring-1 ring-inset ring-zinc-950/10 dark:bg-white/5 dark:ring-white/10"
-          title={`实时推送流: ${sseConnected ? '已连接' : '连接中'} · 上游 WebSocket: ${wsAuthenticated ? '已认证' : wsStatus?.enabled === false ? '已禁用' : '重连中'}`}
-        >
-          <span className="flex items-center gap-1.5">
-            <span
-              className={cn(
-                'size-1.5 rounded-full',
-                sseConnected ? 'bg-emerald-500 animate-tactical-pulse' : 'bg-amber-500',
-              )}
-            />
-            <span className="text-zinc-600 dark:text-zinc-300">SSE</span>
-          </span>
-          <NavbarDivider className="h-3.5" />
-          <span className="flex items-center gap-1">
-            {wsAuthenticated ? (
-              <SignalIcon className="size-3.5 text-emerald-500" />
-            ) : (
-              <SignalSlashIcon className="size-3.5 text-amber-500" />
-            )}
-            <span className="text-zinc-600 dark:text-zinc-300">
-              {wsStatus?.enabled === false ? 'WS 关' : wsAuthenticated ? 'WS 在线' : 'WS 待连'}
-            </span>
-          </span>
+        <div className="hidden items-center gap-1.5 text-xs sm:flex">
+          <span className="font-medium text-muted-foreground">Screeps</span>
+          <ChevronRight className="size-3.5 text-muted-foreground/60" />
+          <span className="font-semibold text-foreground">{currentNav?.label || '指挥总览'}</span>
         </div>
 
-        {/* Last sampling time */}
+        <Badge
+          variant={serverBadge.color === 'amber' ? 'warning' : 'info'}
+          className="shrink-0"
+          data-topbar-server-badge="true"
+        >
+          {serverBadge.label}
+        </Badge>
+
+        <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
+
+        {/* Shard switcher pills */}
+        <div className="flex items-center gap-1 rounded-lg bg-muted/60 p-0.5">
+          <button
+            type="button"
+            onClick={() => onSelectShard('all')}
+            className={cn(
+              'shrink-0 rounded-md px-2 py-1 text-xs font-medium transition-colors',
+              selectedShard === 'all'
+                ? 'bg-background text-foreground shadow-xs dark:bg-card'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            全部镜面
+          </button>
+
+          {shards.map(shard => {
+            const hb = hbMap.get(shard);
+            const active = selectedShard === shard;
+            const dotColor = hb?.state === 'down'
+              ? 'bg-rose-500'
+              : hb?.state === 'suspect'
+                ? 'bg-amber-500'
+                : 'bg-emerald-500';
+            return (
+              <button
+                key={shard}
+                type="button"
+                onClick={() => onSelectShard(active ? 'all' : shard)}
+                className={cn(
+                  'flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors',
+                  active
+                    ? 'bg-background text-foreground shadow-xs dark:bg-card'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <span className={cn('size-1.5 rounded-full', dotColor)} />
+                <span className="font-mono font-medium">{shard}</span>
+                {hb?.lastGameTick != null && (
+                  <span className="hidden font-mono text-[11px] text-muted-foreground tabular-nums xl:inline">
+                    #{hb.lastGameTick.toLocaleString('zh-CN')}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Right: Link Status + Cmd+K + Refresh + Theme */}
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div className="hidden items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs lg:flex">
+              <span className="flex items-center gap-1.5">
+                <span
+                  className={cn(
+                    'size-1.5 rounded-full',
+                    sseConnected ? 'bg-emerald-500 animate-tactical-pulse' : 'bg-amber-500',
+                  )}
+                />
+                <span className="text-muted-foreground">SSE</span>
+              </span>
+              <Separator orientation="vertical" className="h-3" />
+              <span className="flex items-center gap-1">
+                <Radio className={cn('size-3', wsAuthenticated ? 'text-emerald-500' : 'text-amber-500')} />
+                <span className="text-muted-foreground">
+                  {wsStatus?.enabled === false ? 'WS 关' : wsAuthenticated ? 'WS 在线' : 'WS 待连'}
+                </span>
+              </span>
+            </div>
+          </TooltipTrigger>
+          <TooltipContent>
+            {`实时推送流: ${sseConnected ? '已连接' : '连接中'} · 上游 WebSocket: ${wsAuthenticated ? '已认证' : wsStatus?.enabled === false ? '已禁用' : '重连中'}`}
+          </TooltipContent>
+        </Tooltip>
+
         <span
-          className="hidden font-mono text-xs text-zinc-500 tabular-nums xl:inline dark:text-zinc-400"
+          className="hidden px-1 font-mono text-[11px] text-muted-foreground tabular-nums xl:inline"
           title={lastUpdatedAt ? `最近采样：${formatTimeShort(lastUpdatedAt)}` : ''}
         >
           {error ? '采样异常' : formatUpdated(lastUpdatedAt)}
         </span>
 
-        {/* Cmd+K Palette Trigger */}
         <Button
           type="button"
-          outline
+          variant="outline"
+          size="sm"
           onClick={onOpenCommandPalette}
           data-cmdk-trigger="true"
           title="全局命令面板 (⌘K / Ctrl+K)"
+          className="text-muted-foreground"
         >
-          <MagnifyingGlassIcon data-slot="icon" />
-          <span>搜索 / 跳转…</span>
-          <kbd className="ml-1 rounded bg-zinc-950/5 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-500 dark:bg-white/10 dark:text-zinc-400">
+          <Search className="size-3.5" />
+          <span className="hidden md:inline">搜索 / 跳转…</span>
+          <kbd className="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground sm:inline-block">
             ⌘K
           </kbd>
         </Button>
 
-        {/* Manual Refresh */}
         <Button
           type="button"
-          outline
+          variant="outline"
+          size="sm"
           onClick={onRefresh}
           disabled={loading}
           title="手动刷新数据"
+          aria-label="刷新数据"
         >
-          <ArrowPathIcon data-slot="icon" className={cn(loading && 'animate-spin')} />
-          <span>刷新</span>
+          <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+          <span className="hidden lg:inline">刷新</span>
         </Button>
 
-        {/* Theme Toggle */}
         <Button
           type="button"
-          outline
+          variant="outline"
+          size="icon-sm"
           onClick={onToggleTheme}
           title={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}
           aria-label="切换主题"
         >
-          {theme === 'dark' ? <SunIcon data-slot="icon" /> : <MoonIcon data-slot="icon" />}
+          {theme === 'dark' ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
         </Button>
       </div>
     </header>

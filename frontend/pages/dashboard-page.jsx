@@ -1,20 +1,21 @@
 import {useCallback, useEffect, useMemo, useState} from 'react';
-import {SidebarLayout} from '../components/catalyst/sidebar-layout.jsx';
-import {AppSidebar, MobileBottomNav, NAV_ITEMS} from '../components/app-sidebar.jsx';
-import {MobileNavbar, Topbar} from '../components/topbar.jsx';
-import {OverviewView} from '../components/overview-view.jsx';
-import {AlertsView} from '../components/alerts-view.jsx';
-import {StrategyView} from '../components/strategy-view.jsx';
-import {EmpireMapView} from '../components/empire-map-view.jsx';
-import {PlanSimView} from '../components/plan-sim-view.jsx';
-import {ConsoleView} from '../components/console-view.jsx';
-import {TrendsView} from '../components/trends-view.jsx';
-import {LeaderboardRaceView} from '../components/leaderboard-race-view.jsx';
-import {RoomDetailDrawer} from '../components/room-detail-drawer.jsx';
-import {CommandPalette} from '../components/command-palette.jsx';
-import {useDashboard} from '../hooks/use-dashboard.js';
-import {useAlerts, useConsoleLogs, useHeartbeats, useHubStream, useSystemStatus} from '../hooks/use-hub.js';
-import {getActiveShards} from '../lib/selectors.js';
+import {SidebarInset, SidebarProvider} from '@/components/ui/sidebar';
+import {AppSidebar, MobileBottomNav, NAV_ITEMS} from '@/components/app-sidebar';
+import {Topbar} from '@/components/topbar';
+import {OverviewView} from '@/components/overview-view';
+import {AlertsView} from '@/components/alerts-view';
+import {StrategyView} from '@/components/strategy-view';
+import {EmpireMapView} from '@/components/empire-map-view';
+import {PlanSimView} from '@/components/plan-sim-view';
+import {ConsoleView} from '@/components/console-view';
+import {TrendsView} from '@/components/trends-view';
+import {LeaderboardRaceView} from '@/components/leaderboard-race-view';
+import {RoomDetailDrawer} from '@/components/room-detail-drawer';
+import {CommandPalette} from '@/components/command-palette';
+import {useDashboard} from '@/hooks/use-dashboard';
+import {useAlerts, useConsoleLogs, useHeartbeats, useHubStream, useSystemStatus} from '@/hooks/use-hub';
+import {getActiveShards} from '@/lib/selectors';
+import {cn} from '@/lib/utils';
 
 function readInitialRoute() {
   const params = new URLSearchParams(window.location.search);
@@ -155,35 +156,25 @@ export function DashboardPage() {
     void systemStatus.refresh();
   }, [refresh, heartbeats.refresh, alertsState.refresh, systemStatus.refresh]);
 
-  const sidebarProps = {
-    activeView,
-    onSelectView: setActiveView,
-    serverConfig: config,
-    unackedTotal: alertsState.summary?.unackedTotal || 0,
-    unackedCritical: alertsState.summary?.unackedByLevel?.critical || 0,
-    heartbeats: heartbeats.shards,
-    wsStatus: heartbeats.ws,
-    storageStats: systemStatus.status?.storage,
-  };
+  const fullCanvas = activeView === 'empire-map';
 
   return (
     <>
-      <SidebarLayout
-        fullCanvas={activeView === 'empire-map'}
-        sidebar={<AppSidebar {...sidebarProps} />}
-        mobileSidebar={close => <AppSidebar {...sidebarProps} onNavigate={close} />}
-        navbar={
-          <MobileNavbar
-            loading={loading}
-            onRefresh={handleRefreshAll}
-            onOpenCommandPalette={() => setCmdOpen(true)}
-            theme={theme}
-            onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
-            serverConfig={config}
-          />
-        }
-        topbar={
+      <SidebarProvider>
+        <AppSidebar
+          activeView={activeView}
+          onSelectView={setActiveView}
+          serverConfig={config}
+          unackedTotal={alertsState.summary?.unackedTotal || 0}
+          unackedCritical={alertsState.summary?.unackedByLevel?.critical || 0}
+          heartbeats={heartbeats.shards}
+          wsStatus={heartbeats.ws}
+          storageStats={systemStatus.status?.storage}
+        />
+
+        <SidebarInset>
           <Topbar
+            activeView={activeView}
             shards={shards}
             selectedShard={selectedShard}
             onSelectShard={setSelectedShard}
@@ -199,98 +190,109 @@ export function DashboardPage() {
             onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
             serverConfig={config}
           />
-        }
-        mobileBottomNav={
-          <MobileBottomNav
-            activeView={activeView}
-            onSelectView={setActiveView}
-            unackedTotal={alertsState.summary?.unackedTotal || 0}
-          />
-        }
-      >
-        {activeView === 'overview' && (
-          <OverviewView
-            overview={overview}
-            heartbeats={heartbeats.shards}
-            alertsSummary={alertsState.summary}
-            selectedShard={selectedShard}
-            onSelectShard={setSelectedShard}
-            onSelectRoom={handleOpenRoom}
-            onOpenAlerts={() => setActiveView('alerts')}
-            error={error}
-          />
-        )}
 
-        {activeView === 'alerts' && (
-          <AlertsView
-            shards={shards}
-            alertsState={alertsState}
-            filters={alertFilters}
-            setFilters={setAlertFilters}
-            onSelectRoom={handleOpenRoom}
-          />
-        )}
+          <main
+            data-main-scroll="true"
+            className={cn(
+              'min-h-0 flex-1',
+              fullCanvas
+                ? 'overflow-y-auto p-3 pb-20 lg:overflow-hidden lg:p-4 lg:pb-4'
+                : 'overflow-y-auto px-4 py-5 pb-20 lg:px-6 lg:py-6 lg:pb-6',
+            )}
+          >
+            <div className={cn(fullCanvas ? 'h-full' : 'mx-auto max-w-[1520px]')}>
+              {activeView === 'overview' && (
+                <OverviewView
+                  overview={overview}
+                  heartbeats={heartbeats.shards}
+                  alertsSummary={alertsState.summary}
+                  selectedShard={selectedShard}
+                  onSelectShard={setSelectedShard}
+                  onSelectRoom={handleOpenRoom}
+                  onOpenAlerts={() => setActiveView('alerts')}
+                  error={error}
+                />
+              )}
 
-        {activeView === 'strategy' && (
-          <StrategyView
-            overview={overview}
-            heartbeats={heartbeats.shards}
-            alerts={alertsState.items}
-            selectedShard={selectedShard}
-            onSelectRoom={handleOpenRoom}
-          />
-        )}
+              {activeView === 'alerts' && (
+                <AlertsView
+                  shards={shards}
+                  alertsState={alertsState}
+                  filters={alertFilters}
+                  setFilters={setAlertFilters}
+                  onSelectRoom={handleOpenRoom}
+                />
+              )}
 
-        {activeView === 'empire-map' && (
-          <EmpireMapView
-            initialShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
-            availableShards={shards}
-            onOpenPlanSim={handleOpenPlanSim}
-            onOpenRoom={handleOpenRoom}
-          />
-        )}
+              {activeView === 'strategy' && (
+                <StrategyView
+                  overview={overview}
+                  heartbeats={heartbeats.shards}
+                  alerts={alertsState.items}
+                  selectedShard={selectedShard}
+                  onSelectRoom={handleOpenRoom}
+                />
+              )}
 
-        {activeView === 'plan-sim' && (
-          <PlanSimView
-            rooms={overview?.rooms || []}
-            shards={shards}
-            defaultShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
-            pendingTarget={pendingPlanTarget}
-            onClearPendingTarget={handleClearPendingPlanTarget}
-          />
-        )}
+              {activeView === 'empire-map' && (
+                <EmpireMapView
+                  initialShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
+                  availableShards={shards}
+                  onOpenPlanSim={handleOpenPlanSim}
+                  onOpenRoom={handleOpenRoom}
+                />
+              )}
 
-        {activeView === 'console' && (
-          <ConsoleView
-            shards={shards}
-            logsState={consoleLogsState}
-            sseConnected={sseConnected}
-            shardFilter={consoleShard}
-            setShardFilter={setConsoleShard}
-            isErrorOnly={consoleErrorsOnly}
-            setIsErrorOnly={setConsoleErrorsOnly}
-            query={consoleQuery}
-            setQuery={setConsoleQuery}
-            paused={consolePaused}
-            setPaused={setConsolePaused}
-          />
-        )}
+              {activeView === 'plan-sim' && (
+                <PlanSimView
+                  rooms={overview?.rooms || []}
+                  shards={shards}
+                  defaultShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
+                  pendingTarget={pendingPlanTarget}
+                  onClearPendingTarget={handleClearPendingPlanTarget}
+                />
+              )}
 
-        {activeView === 'trends' && (
-          <TrendsView
-            shards={shards}
-            rooms={overview?.rooms || []}
-            selectedShard={selectedShard}
-          />
-        )}
+              {activeView === 'console' && (
+                <ConsoleView
+                  shards={shards}
+                  logsState={consoleLogsState}
+                  sseConnected={sseConnected}
+                  shardFilter={consoleShard}
+                  setShardFilter={setConsoleShard}
+                  isErrorOnly={consoleErrorsOnly}
+                  setIsErrorOnly={setConsoleErrorsOnly}
+                  query={consoleQuery}
+                  setQuery={setConsoleQuery}
+                  paused={consolePaused}
+                  setPaused={setConsolePaused}
+                />
+              )}
 
-        {activeView === 'leaderboard' && (
-          <LeaderboardRaceView
-            meHint={overview?.account?.username || null}
-            serverConfig={config}
-          />
-        )}
-      </SidebarLayout>
+              {activeView === 'trends' && (
+                <TrendsView
+                  shards={shards}
+                  rooms={overview?.rooms || []}
+                  selectedShard={selectedShard}
+                />
+              )}
+
+              {activeView === 'leaderboard' && (
+                <LeaderboardRaceView
+                  meHint={overview?.account?.username || null}
+                  serverConfig={config}
+                />
+              )}
+            </div>
+          </main>
+        </SidebarInset>
+      </SidebarProvider>
+
+      <MobileBottomNav
+        activeView={activeView}
+        onSelectView={setActiveView}
+        unackedTotal={alertsState.summary?.unackedTotal || 0}
+      />
 
       <RoomDetailDrawer
         selection={drawerSelection}
