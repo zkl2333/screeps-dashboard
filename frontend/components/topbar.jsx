@@ -46,9 +46,9 @@ export function Topbar({
       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
         <SidebarTrigger />
 
-        <div className="hidden items-center gap-1.5 text-xs sm:flex">
+        <div className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap text-xs sm:flex">
           <span className="font-medium text-muted-foreground">Screeps</span>
-          <ChevronRight className="size-3.5 text-muted-foreground/60" />
+          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/60" />
           <span className="font-semibold text-foreground">{currentNav?.label || '指挥总览'}</span>
         </div>
 
