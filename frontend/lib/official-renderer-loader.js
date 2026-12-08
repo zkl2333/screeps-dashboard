@@ -48,6 +48,53 @@ export function ensureBadgeSvgLoader(PIXI) {
   });
 }
 
+export function ensureIdempotentPixiAssetsAdd(PIXI) {
+  const assets = PIXI?.Assets;
+  if (!assets || typeof assets.add !== 'function' || assets.__screepsIdempotentAdd) return;
+
+  const originalAdd = assets.add.bind(assets);
+  const registeredSrcByAlias = new Map();
+
+  const shouldSkipEntry = entry => {
+    if (!entry || typeof entry !== 'object') return false;
+    const rawAliases = entry.alias ?? entry.name;
+    const aliases = Array.isArray(rawAliases) ? rawAliases : (typeof rawAliases === 'string' ? [rawAliases] : []);
+    if (aliases.length === 0) return false;
+    const src = entry.src ?? entry.srcs;
+    if (typeof src !== 'string' || !src) return false;
+
+    const allRegisteredSameSrc = aliases.every(alias => {
+      if (!assets.resolver?.hasKey?.(alias)) return false;
+      const prevSrc = registeredSrcByAlias.get(alias);
+      return prevSrc === undefined || prevSrc === src;
+    });
+    if (!allRegisteredSameSrc) {
+      for (const alias of aliases) {
+        registeredSrcByAlias.set(alias, src);
+      }
+      return false;
+    }
+    return true;
+  };
+
+  assets.add = (aliases, srcs, data, format, loadParser) => {
+    if (typeof aliases === 'object' && aliases !== null && srcs === undefined) {
+      if (Array.isArray(aliases)) {
+        const filtered = aliases.filter(entry => !shouldSkipEntry(entry));
+        if (filtered.length === 0) return;
+        return originalAdd(filtered);
+      }
+      if (shouldSkipEntry(aliases)) return;
+      return originalAdd(aliases);
+    }
+    if (typeof aliases === 'string' && typeof srcs === 'string') {
+      if (shouldSkipEntry({alias: aliases, src: srcs})) return;
+    }
+    return originalAdd(aliases, srcs, data, format, loadParser);
+  };
+  assets.__screepsIdempotentAdd = true;
+}
+
 export async function loadOfficialRendererBundle() {
   if (!rendererBundlePromise) {
     rendererBundlePromise = (async () => {
@@ -57,12 +104,18 @@ export async function loadOfficialRendererBundle() {
       if (PIXI && typeof window !== 'undefined') {
         window.PIXI = PIXI;
       }
+      ensureIdempotentPixiAssetsAdd(PIXI);
+      ensureBadgeSvgLoader(PIXI);
+      if (GameRenderer) {
+        const metaMod = await import('@screeps/renderer-metadata');
+        const metadata = metaMod.default?.objects ? metaMod.default : window.RENDERER_METADATA;
+        if (metadata) {
+          GameRenderer.compileMetadata(metadata);
+        }
+        return {GameRenderer, PIXI, metadata};
+      }
       const metaMod = await import('@screeps/renderer-metadata');
       const metadata = metaMod.default?.objects ? metaMod.default : window.RENDERER_METADATA;
-      ensureBadgeSvgLoader(PIXI);
-      if (GameRenderer && metadata) {
-        GameRenderer.compileMetadata(metadata);
-      }
       return {GameRenderer, PIXI, metadata};
     })().catch(err => {
       rendererBundlePromise = null;

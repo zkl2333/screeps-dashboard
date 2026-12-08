@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -11,6 +12,7 @@ import {
   Maximize2,
   Pause,
   Play,
+  RotateCcw,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -21,7 +23,7 @@ import {Separator} from '@/components/ui/separator';
 import {LiveRoomInspector} from '@/components/live-room-inspector';
 import {useLiveRoomStream} from '@/hooks/use-live-room-stream';
 import {computeNeighborRoomName, screenToRoomTile} from '@/lib/live-room-helpers';
-import {drawFallbackRoomCanvas, drawRoomVisualOverlay} from '@/lib/live-room-visual-renderer';
+import {drawRoomVisualOverlay} from '@/lib/live-room-visual-renderer';
 import {createOfficialGameRenderer, SCREEPS_CELL_SIZE} from '@/lib/official-renderer-loader';
 import {buildRendererTerrainObjects, prepareRendererState} from '@/lib/screeps-renderer-assets';
 import {isValidTerrainString} from '@/lib/terrain-cache';
@@ -61,6 +63,7 @@ export function LiveRoomView({
 }) {
   const [renderMode, setRenderMode] = useState('loading');
   const [renderError, setRenderError] = useState(null);
+  const [rendererEpoch, setRendererEpoch] = useState(0);
   const [paused, setPaused] = useState(false);
   const [showVisual, setShowVisual] = useState(true);
   const [selectedTile, setSelectedTile] = useState(null);
@@ -69,11 +72,12 @@ export function LiveRoomView({
 
   const viewportRef = useRef(null);
   const stageHostRef = useRef(null);
-  const fallbackCanvasRef = useRef(null);
   const overlayCanvasRef = useRef(null);
 
   const rendererRef = useRef(null);
   const rendererReadyRef = useRef(false);
+  const isReleasingRef = useRef(false);
+  const listenersRef = useRef(null);
   const renderModeRef = useRef('loading');
   const terrainAppliedRef = useRef(false);
   const showVisualRef = useRef(showVisual);
@@ -110,7 +114,31 @@ export function LiveRoomView({
   const terrainRef = useRef(null);
   const selfUserIdRef = useRef(null);
 
-  const drawOverlaysAndFallback = useCallback(() => {
+  const releaseCurrentRenderer = useCallback(() => {
+    isReleasingRef.current = true;
+    const listeners = listenersRef.current;
+    listenersRef.current = null;
+    if (listeners?.canvas) {
+      listeners.canvas.removeEventListener('webglcontextlost', listeners.onLost);
+      listeners.canvas.removeEventListener('webglcontextrestored', listeners.onRestored);
+    }
+    rendererReadyRef.current = false;
+    const r = rendererRef.current;
+    rendererRef.current = null;
+    if (r) {
+      try {
+        r.release();
+      } catch {
+        // ignore
+      }
+    }
+    if (stageHostRef.current) {
+      stageHostRef.current.innerHTML = '';
+    }
+    isReleasingRef.current = false;
+  }, []);
+
+  const drawOverlay = useCallback(() => {
     const vp = viewportRef.current;
     if (!vp) return;
     const width = vp.clientWidth;
@@ -120,31 +148,6 @@ export function LiveRoomView({
     const dpr = window.devicePixelRatio || 1;
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
-
-    if (renderModeRef.current === 'fallback') {
-      const fb = fallbackCanvasRef.current;
-      if (fb) {
-        if (fb.width !== targetW || fb.height !== targetH) {
-          fb.width = targetW;
-          fb.height = targetH;
-          fb.style.width = `${width}px`;
-          fb.style.height = `${height}px`;
-        }
-        const ctx = fb.getContext('2d');
-        if (ctx) {
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          drawFallbackRoomCanvas(ctx, {
-            terrain: terrainRef.current,
-            objects: roomStateRef.current?.objects || {},
-            flags: roomStateRef.current?.flags || '',
-            selfUserId: selfUserIdRef.current,
-            camera: cameraRef.current,
-            width,
-            height,
-          });
-        }
-      }
-    }
 
     const overlay = overlayCanvasRef.current;
     if (overlay) {
@@ -206,20 +209,14 @@ export function LiveRoomView({
       });
       renderer.applyState(prepared, tickDuration);
     } catch (err) {
+      console.error('[LiveRoomView] applyState failed:', err);
       setRenderError(`applyState: ${err?.message || String(err)}`);
-      renderModeRef.current = 'fallback';
-      setRenderMode('fallback');
-      try {
-        renderer.release();
-      } catch {
-        // ignore
-      }
-      rendererRef.current = null;
-      rendererReadyRef.current = false;
-      if (stageHostRef.current) stageHostRef.current.innerHTML = '';
-      drawOverlaysAndFallback();
+      renderModeRef.current = 'error';
+      setRenderMode('error');
+      releaseCurrentRenderer();
+      drawOverlay();
     }
-  }, [roomName, drawOverlaysAndFallback]);
+  }, [roomName, releaseCurrentRenderer, drawOverlay]);
 
   const {
     roomState,
@@ -239,14 +236,14 @@ export function LiveRoomView({
       terrainRef.current = nextTerrain;
       selfUserIdRef.current = nextUserId;
       pushStateToRenderer(nextState, nextTerrain, nextUserId, true);
-      drawOverlaysAndFallback();
+      drawOverlay();
     },
     onDelta: (nextState, nextTerrain, nextUserId) => {
       roomStateRef.current = nextState;
       terrainRef.current = nextTerrain;
       selfUserIdRef.current = nextUserId;
       pushStateToRenderer(nextState, nextTerrain, nextUserId, false);
-      drawOverlaysAndFallback();
+      drawOverlay();
     },
   });
 
@@ -266,8 +263,8 @@ export function LiveRoomView({
     fitTilePxRef.current = fit.tilePx;
     cameraRef.current = fit;
     syncRendererCamera();
-    drawOverlaysAndFallback();
-  }, [syncRendererCamera, drawOverlaysAndFallback]);
+    drawOverlay();
+  }, [syncRendererCamera, drawOverlay]);
 
   const zoomAt = useCallback((factor, pivotX, pivotY) => {
     const vp = viewportRef.current;
@@ -285,8 +282,8 @@ export function LiveRoomView({
       offsetY: py - tileY * nextTile,
     };
     syncRendererCamera();
-    drawOverlaysAndFallback();
-  }, [syncRendererCamera, drawOverlaysAndFallback]);
+    drawOverlay();
+  }, [syncRendererCamera, drawOverlay]);
 
   useEffect(() => {
     let cancelled = false;
@@ -294,11 +291,10 @@ export function LiveRoomView({
     const vp = viewportRef.current;
     if (!host || !vp) return undefined;
 
-    rendererReadyRef.current = false;
+    releaseCurrentRenderer();
     terrainAppliedRef.current = false;
     prevGameTimeRef.current = null;
     lastTickAtRef.current = 0;
-    host.innerHTML = '';
 
     const initWidth = Math.max(200, vp.clientWidth || 800);
     const initHeight = Math.max(200, vp.clientHeight || 600);
@@ -325,28 +321,29 @@ export function LiveRoomView({
         rendererRef.current = renderer;
         await renderer.init(host);
         if (cancelled) {
-          renderer.release();
+          releaseCurrentRenderer();
           return;
         }
 
         const canvas = renderer.app?.view;
         if (canvas) {
           canvas.style.display = 'block';
-          canvas.addEventListener('webglcontextlost', evt => {
+          const onLost = evt => {
             evt.preventDefault();
-            if (cancelled) return;
-            renderModeRef.current = 'fallback';
-            setRenderMode('fallback');
-            try {
-              renderer.release();
-            } catch {
-              // ignore
-            }
-            rendererRef.current = null;
+            if (cancelled || isReleasingRef.current) return;
             rendererReadyRef.current = false;
-            host.innerHTML = '';
-            drawOverlaysAndFallback();
-          });
+            setRenderError('WebGL 上下文丢失，等待恢复…');
+            renderModeRef.current = 'error';
+            setRenderMode('error');
+          };
+          const onRestored = () => {
+            if (cancelled || isReleasingRef.current) return;
+            releaseCurrentRenderer();
+            setRendererEpoch(n => n + 1);
+          };
+          canvas.addEventListener('webglcontextlost', onLost);
+          canvas.addEventListener('webglcontextrestored', onRestored);
+          listenersRef.current = {canvas, onLost, onRestored};
         }
 
         rendererReadyRef.current = true;
@@ -354,35 +351,24 @@ export function LiveRoomView({
         setRenderMode('webgl');
         syncRendererCamera();
         pushStateToRenderer(roomStateRef.current, terrainRef.current, selfUserIdRef.current, true);
-        drawOverlaysAndFallback();
+        drawOverlay();
       } catch (err) {
         if (cancelled) return;
+        console.error('[LiveRoomView] WebGL init failed:', err);
+        releaseCurrentRenderer();
         setRenderError(err?.message || String(err));
-        renderModeRef.current = 'fallback';
-        setRenderMode('fallback');
-        rendererRef.current = null;
-        rendererReadyRef.current = false;
-        host.innerHTML = '';
+        renderModeRef.current = 'error';
+        setRenderMode('error');
         syncRendererCamera();
-        drawOverlaysAndFallback();
+        drawOverlay();
       }
     })();
 
     return () => {
       cancelled = true;
-      rendererReadyRef.current = false;
-      const r = rendererRef.current;
-      rendererRef.current = null;
-      if (r) {
-        try {
-          r.release();
-        } catch {
-          // ignore
-        }
-      }
-      if (host) host.innerHTML = '';
+      releaseCurrentRenderer();
     };
-  }, [shard, roomName, syncRendererCamera, pushStateToRenderer, drawOverlaysAndFallback]);
+  }, [shard, roomName, rendererEpoch, releaseCurrentRenderer, syncRendererCamera, pushStateToRenderer, drawOverlay]);
 
   useEffect(() => {
     const vp = viewportRef.current;
@@ -394,11 +380,11 @@ export function LiveRoomView({
       if (rendererReadyRef.current && rendererRef.current) {
         rendererRef.current.resize({width, height});
       }
-      drawOverlaysAndFallback();
+      drawOverlay();
     });
     ro.observe(vp);
     return () => ro.disconnect();
-  }, [drawOverlaysAndFallback]);
+  }, [drawOverlay]);
 
   useEffect(() => {
     const vp = viewportRef.current;
@@ -414,8 +400,8 @@ export function LiveRoomView({
   }, [zoomAt]);
 
   useEffect(() => {
-    drawOverlaysAndFallback();
-  }, [showVisual, selectedTile, hoveredTile, drawOverlaysAndFallback]);
+    drawOverlay();
+  }, [showVisual, selectedTile, hoveredTile, drawOverlay]);
 
   useEffect(() => {
     const handleKeyDown = e => {
@@ -459,16 +445,16 @@ export function LiveRoomView({
             {statusBadge.label}
           </Badge>
           <Badge
-            variant={renderMode === 'fallback' ? 'warning' : 'outline'}
+            variant={renderMode === 'error' ? 'destructive' : 'outline'}
             data-live-render-mode={renderMode}
             data-live-render-error={renderError || ''}
             title={renderError || undefined}
           >
-            {renderMode === 'fallback'
-              ? 'Canvas 2D 回退模式'
+            {renderMode === 'error'
+              ? 'WebGL 异常'
               : renderMode === 'webgl'
                 ? 'WebGL 1:1'
-                : '初始化渲染器…'}
+                : '加载中…'}
           </Badge>
         </div>
 
@@ -566,7 +552,7 @@ export function LiveRoomView({
                 offsetY: dragRef.current.originY + dy,
               };
               syncRendererCamera();
-              drawOverlaysAndFallback();
+              drawOverlay();
               return;
             }
             const rect = viewportRef.current?.getBoundingClientRect();
@@ -591,15 +577,37 @@ export function LiveRoomView({
         >
           <div ref={stageHostRef} className="absolute inset-0" data-live-webgl-host="true" />
           <canvas
-            ref={fallbackCanvasRef}
-            data-live-fallback-canvas="true"
-            className={cn('pointer-events-none absolute inset-0', renderMode !== 'fallback' && 'hidden')}
-          />
-          <canvas
             ref={overlayCanvasRef}
             data-live-overlay-canvas="true"
             className="pointer-events-none absolute inset-0"
           />
+          {renderMode === 'error' && (
+            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-4">
+              <div
+                data-live-error-card="true"
+                onMouseDown={e => e.stopPropagation()}
+                className="pointer-events-auto flex max-w-md flex-col items-center gap-2.5 rounded-xl border border-rose-500/40 bg-zinc-950/92 px-5 py-4 text-center text-xs text-zinc-100 shadow-xl backdrop-blur"
+              >
+                <div className="flex items-center gap-1.5 font-semibold text-rose-400">
+                  <AlertTriangle className="size-4" />
+                  <span>WebGL 1:1 渲染异常</span>
+                </div>
+                <p className="max-h-24 w-full overflow-y-auto break-words font-mono text-[11px] text-zinc-300">
+                  {renderError || 'WebGL 初始化或渲染失败'}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-live-retry-webgl="true"
+                  onClick={() => setRendererEpoch(n => n + 1)}
+                >
+                  <RotateCcw className="size-3.5" />
+                  <span>重试 WebGL</span>
+                </Button>
+              </div>
+            </div>
+          )}
 
           {neighbors.N && (
             <button

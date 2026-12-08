@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {extname, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isValidRoomName, isValidShard, SUPPORTED_SHARDS} from './screeps-routing.js';
+import {ensureSvgDimensions} from './svg-dimensions.js';
 
 const ROOM_RE = /^[EW]\d+[NS]\d+$/;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -26,12 +27,13 @@ function sendJson(response, status, value, extraHeaders = {}) {
 }
 
 function sendSvg(response, status, svgText) {
+  const normalizedSvg = ensureSvgDimensions(svgText, {defaultWidth: 128, defaultHeight: 128});
   response.writeHead(status, {
     'Content-Type': 'image/svg+xml; charset=utf-8',
     'Cache-Control': 'public, max-age=3600',
     'X-Content-Type-Options': 'nosniff',
   });
-  response.end(svgText);
+  response.end(normalizedSvg);
 }
 
 function sendStaticAsset(request, response, {requestPath, filePath, content, isHtml = false}) {
@@ -632,7 +634,10 @@ export function createHttpServer({
       const filePath = resolve(root, relative);
       if (filePath !== root && !filePath.startsWith(`${root}${sep}`)) return sendJson(response, 403, {error: 'Forbidden'});
       try {
-        const content = await readFile(filePath);
+        let content = await readFile(filePath);
+        if (path.startsWith('/screeps-assets/') && extname(filePath).toLowerCase() === '.svg') {
+          content = Buffer.from(ensureSvgDimensions(content.toString('utf8')), 'utf8');
+        }
         sendStaticAsset(request, response, {
           requestPath: path,
           filePath,

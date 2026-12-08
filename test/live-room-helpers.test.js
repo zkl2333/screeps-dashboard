@@ -11,7 +11,7 @@ import {
   summarizeRoomObject,
 } from '../frontend/lib/live-room-helpers.js';
 import {createLiveRoomStreamCache} from '../frontend/lib/live-room-stream-cache.js';
-import {prewarmAssetsIntoPixi} from '../frontend/lib/official-renderer-loader.js';
+import {ensureIdempotentPixiAssetsAdd, prewarmAssetsIntoPixi} from '../frontend/lib/official-renderer-loader.js';
 import {prepareRendererState} from '../frontend/lib/screeps-renderer-assets.js';
 
 test('computeNeighborRoomName handles normal rooms, 0-axis crossings, and invalid inputs', () => {
@@ -238,6 +238,31 @@ test('prewarmAssetsIntoPixi adds missing aliases and calls backgroundLoad', asyn
   assert.equal(ok, true);
   assert.deepEqual(added, [{alias: 'tower', src: '/a/tower.svg'}]);
   assert.deepEqual(bgLoaded, ['spawn', 'tower']);
+});
+
+test('ensureIdempotentPixiAssetsAdd prevents duplicate Assets.add calls for already registered alias+src', () => {
+  const registered = new Set();
+  const underlyingAdds = [];
+  const fakePixi = {
+    Assets: {
+      resolver: {
+        hasKey: key => registered.has(key),
+      },
+      add(entry) {
+        underlyingAdds.push(entry);
+        if (entry?.alias) registered.add(entry.alias);
+      },
+    },
+  };
+
+  ensureIdempotentPixiAssetsAdd(fakePixi);
+  fakePixi.Assets.add({alias: 'spawn', src: '/screeps-assets/spawn.svg'});
+  fakePixi.Assets.add({alias: 'spawn', src: '/screeps-assets/spawn.svg'});
+  fakePixi.Assets.add({alias: 'tower', src: '/screeps-assets/tower.svg'});
+  assert.deepEqual(underlyingAdds, [
+    {alias: 'spawn', src: '/screeps-assets/spawn.svg'},
+    {alias: 'tower', src: '/screeps-assets/tower.svg'},
+  ]);
 });
 
 test('prepareRendererState normalizes missing actionLog on structures and creeps', () => {

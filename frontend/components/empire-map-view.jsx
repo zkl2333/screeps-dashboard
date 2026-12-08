@@ -32,11 +32,13 @@ import {useLiveRoomStream} from '@/hooks/use-live-room-stream';
 import {api} from '../lib/api.js';
 import {
   classifyRoomKindByName,
+  computeEffectiveEmpireLayers,
   computeFitRoomInViewportCamera,
   computeParallelLinkOffsets,
   computeRoomBounds,
   computeRoomScreenRect,
   computeVisibleRoomsForLiveStream,
+  DEFAULT_EMPIRE_LAYERS,
   EMPIRE_MAX_CELL_PX,
   EMPIRE_MIN_CELL_PX,
   formatRoomStoreEnergy,
@@ -48,6 +50,8 @@ import {
   resolveInitialEmpireShard,
   resolveSeamlessZoomFocus,
   ROLE_META,
+  shouldDrawPanelRoomLabels,
+  shouldSkipEmpireRoom,
   STATUS_LABELS,
 } from '../lib/empire-map-helpers.js';
 import {resolveServerKind} from '../lib/leaderboard-helpers.js';
@@ -66,17 +70,20 @@ const DEFAULT_CELL_PX = 42;
 const MIN_CELL_PX = EMPIRE_MIN_CELL_PX;
 const MAX_CELL_PX = EMPIRE_MAX_CELL_PX;
 
-const LAYER_CONFIG = [
+const BASE_LAYER_CONFIG = [
   {id: 'terrain', label: '地形瓦片', color: '#475569'},
-  {id: 'liveUnits', label: '实时建筑与单位', color: '#22d3ee'},
-  {id: 'mapVisual', label: 'MapVisual', color: '#facc15'},
-  {id: 'owned', label: '己方主房', color: '#34d399'},
-  {id: 'remotes', label: '外矿与连线', color: '#38bdf8'},
-  {id: 'combat', label: '战情告警', color: '#fb7185'},
-  {id: 'hostileNeutral', label: '敌对与中立', color: '#f472b6'},
-  {id: 'expand', label: '扩房候选', color: '#4ade80'},
-  {id: 'resources', label: '过道资源', color: '#fb923c'},
-  {id: 'orders', label: '任务与物流线', color: '#a855f7'},
+  {id: 'liveUnits', label: '原生实时单位', color: '#22d3ee'},
+];
+
+const PANEL_LAYER_CONFIG = [
+  {id: 'owned', label: '我方主房', color: '#34d399'},
+  {id: 'remotes', label: '外矿', color: '#38bdf8'},
+  {id: 'combat', label: '战况与驻防', color: '#fb7185'},
+  {id: 'hostileNeutral', label: '敌方与中立', color: '#f472b6'},
+  {id: 'expand', label: '扩张评分', color: '#4ade80'},
+  {id: 'resources', label: '公路资源', color: '#fb923c'},
+  {id: 'orders', label: '调拨与订单', color: '#a855f7'},
+  {id: 'roomLabels', label: '房间文字标签', color: '#e2e8f0'},
 ];
 
 const LINK_LEGEND_ITEMS = [
@@ -301,18 +308,8 @@ export function EmpireMapView({
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState(null);
 
-  const [layers, setLayers] = useState({
-    terrain: true,
-    liveUnits: true,
-    mapVisual: true,
-    owned: true,
-    remotes: true,
-    combat: true,
-    hostileNeutral: true,
-    expand: true,
-    resources: false,
-    orders: true,
-  });
+  const [panelOverlaysEnabled, setPanelOverlaysEnabled] = useState(true);
+  const [layers, setLayers] = useState(() => ({...DEFAULT_EMPIRE_LAYERS}));
 
   const [cellPxDisplay, setCellPxDisplay] = useState(DEFAULT_CELL_PX);
   const [liveStreamStatus, setLiveStreamStatus] = useState({
@@ -1193,6 +1190,8 @@ export function EmpireMapView({
     }
     ctx.stroke();
 
+    const effectiveLayers = computeEffectiveEmpireLayers({layers, panelOverlaysEnabled});
+    const showPanel = effectiveLayers.panelOverlaysEnabled;
     const rooms = snapshot?.rooms || {};
     const maxExpandScore = Math.max(
       1,
@@ -1206,8 +1205,7 @@ export function EmpireMapView({
     for (const room of Object.values(rooms)) {
       if (room.wx < minVisWx || room.wx > maxVisWx || room.wy < minVisWy || room.wy > maxVisWy) continue;
 
-      const isHostileOrNeutral = room.role === 'hostile' || room.role === 'reserved-other' || room.role === 'sk' || room.role === 'highway' || room.role === 'neutral' || room.role === 'ally';
-      if (!layers.hostileNeutral && isHostileOrNeutral && !room.isExpansionTarget && !room.remoteUnderAttack) continue;
+      if (shouldSkipEmpireRoom({room, layers, panelOverlaysEnabled})) continue;
 
       const sx = view.offsetX + room.wx * cell;
       const sy = view.offsetY + room.wy * cell;
@@ -1217,10 +1215,10 @@ export function EmpireMapView({
       const rh = Math.max(1, cell - pad * 2);
 
       let roleStyle = ROLE_META[room.role] || ROLE_META.neutral;
-      if (!layers.owned && room.role === 'owned') {
+      if (!effectiveLayers.owned && room.role === 'owned') {
         roleStyle = ROLE_META.neutral;
       }
-      if (!layers.remotes && (room.role === 'remote-active' || room.role === 'remote-draining' || room.role === 'remote-retired')) {
+      if (!effectiveLayers.remotes && (room.role === 'remote-active' || room.role === 'remote-draining' || room.role === 'remote-retired')) {
         roleStyle = ROLE_META.neutral;
       }
 
@@ -1228,7 +1226,7 @@ export function EmpireMapView({
       const detail = roomDetailsMap.get(tileKey) || null;
       let terrainDrawn = false;
 
-      if (layers.terrain) {
+      if (effectiveLayers.terrain) {
         let drawable = null;
         const tileEntry = terrainTilesRef.current.get(tileKey);
         if (tileEntry?.status === 'ready' && tileEntry.img) {
@@ -1269,18 +1267,20 @@ export function EmpireMapView({
           ctx.imageSmoothingEnabled = cell < 50;
           ctx.drawImage(drawable, rx, ry, rw, rh);
           ctx.restore();
-          ctx.fillStyle = roleStyle.tint;
-          ctx.fillRect(rx, ry, rw, rh);
+          if (showPanel) {
+            ctx.fillStyle = roleStyle.tint;
+            ctx.fillRect(rx, ry, rw, rh);
+          }
           terrainDrawn = true;
         }
       }
 
       if (!terrainDrawn) {
-        ctx.fillStyle = roleStyle.fill;
+        ctx.fillStyle = showPanel ? roleStyle.fill : '#161b24';
         ctx.fillRect(rx, ry, rw, rh);
       }
 
-      if (layers.expand && room.role !== 'owned' && typeof room.expansionScore === 'number' && room.expansionScore > 0) {
+      if (effectiveLayers.expand && room.role !== 'owned' && typeof room.expansionScore === 'number' && room.expansionScore > 0) {
         const maxAlpha = terrainDrawn ? 0.34 : 0.56;
         const intensity = Math.max(0.12, Math.min(maxAlpha, (room.expansionScore / maxExpandScore) * maxAlpha));
         ctx.fillStyle = `rgba(74, 222, 128, ${intensity.toFixed(2)})`;
@@ -1288,32 +1288,37 @@ export function EmpireMapView({
       }
 
       const isFocusRoom = focusRoom === room.roomName;
-      const skipFocusStaticOverlay = isFocusRoom && liveRenderModeRef.current !== 'loading';
+      const skipFocusStaticOverlay = isFocusRoom && liveRenderModeRef.current === 'webgl';
 
       // Live roomMap2 overlay or static micro buildings on zoom (skip inside active 1:1 WebGL focus room)
       if (!skipFocusStaticOverlay) {
-        const liveMap = layers.liveUnits && cell >= LIVE_MAP_MIN_CELL_PX
+        const liveMap = effectiveLayers.liveUnits && cell >= LIVE_MAP_MIN_CELL_PX
           ? liveMapDataRef.current.get(tileKey)
           : null;
         if (liveMap) {
           drawLiveRoomMap2Overlay(ctx, liveMap, selfUserIdRef.current, rx, ry, rw, rh);
-        } else if (cell >= 24 && detail?.objects?.length) {
+        } else if (showPanel && cell >= 24 && detail?.objects?.length) {
           drawMicroBuildings(ctx, detail, rx, ry, rw, rh);
         }
 
         // Border
-        ctx.strokeStyle = roleStyle.stroke;
-        ctx.lineWidth = room.role === 'owned' && layers.owned ? 2.2 : 1;
+        if (showPanel) {
+          ctx.strokeStyle = roleStyle.stroke;
+          ctx.lineWidth = room.role === 'owned' && effectiveLayers.owned ? 2.2 : 1;
+        } else {
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+          ctx.lineWidth = 1;
+        }
         ctx.strokeRect(rx, ry, rw, rh);
 
-        if (layers.expand && room.isExpansionTarget) {
+        if (effectiveLayers.expand && room.isExpansionTarget) {
           ctx.strokeStyle = '#4ade80';
           ctx.lineWidth = 2.4;
           ctx.strokeRect(rx + 1.5, ry + 1.5, Math.max(1, rw - 3), Math.max(1, rh - 3));
         }
 
         // Combat alert pulse marker
-        if (layers.combat && (room.remoteUnderAttack || (room.enemySquads?.length > 0) || room.hasInvaderCore || room.isRouteGarrison)) {
+        if (effectiveLayers.combat && (room.remoteUnderAttack || (room.enemySquads?.length > 0) || room.hasInvaderCore || room.isRouteGarrison)) {
           const isDanger = Boolean(room.remoteUnderAttack || room.enemySquads?.length || room.hasInvaderCore);
           const dotX = sx + cell - pad - 6;
           const dotY = sy + pad + 6;
@@ -1333,7 +1338,7 @@ export function EmpireMapView({
         }
 
         // Highway resources badge
-        if (layers.resources && (room.powerBank || room.deposit)) {
+        if (effectiveLayers.resources && (room.powerBank || room.deposit)) {
           const r = Math.max(3, Math.min(5.5, cell * 0.12));
           ctx.fillStyle = '#fb923c';
           ctx.beginPath();
@@ -1375,7 +1380,8 @@ export function EmpireMapView({
     const laidOutLinks = computeParallelLinkOffsets({
       links: snapshot?.links,
       rooms,
-      layers,
+      layers: effectiveLayers,
+      panelOverlaysEnabled: showPanel,
       view,
     });
     for (const {link, x1, y1, x2, y2} of laidOutLinks) {
@@ -1398,55 +1404,57 @@ export function EmpireMapView({
       }
     }
 
-    // 4. Room labels (skip center label on active 1:1 focus room)
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (const room of Object.values(rooms)) {
-      if (room.roomName === focusRoom) continue;
-      if (room.wx < minVisWx || room.wx > maxVisWx || room.wy < minVisWy || room.wy > maxVisWy) continue;
-      const sx = view.offsetX + room.wx * cell;
-      const sy = view.offsetY + room.wy * cell;
-      const cx = sx + cell / 2;
-      const cy = sy + cell / 2;
+    // 4. Room labels (skip center label on active 1:1 focus room; controlled by panelOverlaysEnabled & layers.roomLabels)
+    if (shouldDrawPanelRoomLabels({layers, panelOverlaysEnabled: showPanel})) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const room of Object.values(rooms)) {
+        if (room.roomName === focusRoom) continue;
+        if (room.wx < minVisWx || room.wx > maxVisWx || room.wy < minVisWy || room.wy > maxVisWy) continue;
+        const sx = view.offsetX + room.wx * cell;
+        const sy = view.offsetY + room.wy * cell;
+        const cx = sx + cell / 2;
+        const cy = sy + cell / 2;
 
-      if (cell < 36) {
-        if ((room.role === 'owned' && layers.owned) || (room.isExpansionTarget && layers.expand)) {
-          ctx.font = '700 11px ui-monospace, monospace';
-          const tw = ctx.measureText(room.roomName).width + 8;
-          ctx.fillStyle = 'rgba(8, 11, 17, 0.88)';
-          ctx.fillRect(cx - tw / 2, cy - 8, tw, 16);
-          ctx.strokeStyle = room.role === 'owned' ? 'rgba(52, 211, 153, 0.75)' : 'rgba(250, 204, 21, 0.75)';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(cx - tw / 2 + 0.5, cy - 7.5, tw - 1, 15);
-          ctx.fillStyle = room.role === 'owned' ? '#34d399' : '#facc15';
-          ctx.fillText(room.roomName, cx, cy);
-        }
-      } else {
-        const fontSize = Math.max(9, Math.min(12, Math.floor(cell * 0.21)));
-        const maxW = Math.max(18, cell - 6);
-        ctx.font = `700 ${fontSize}px ui-monospace, monospace`;
-        let sub = '';
-        let subColor = '#cbd5e1';
-        if (room.rcl > 0) {
-          sub = `RCL${room.rcl}`;
-          subColor = room.role === 'owned' ? '#34d399' : room.role === 'hostile' ? '#fb7185' : '#2dd4bf';
-        } else if (layers.expand && room.expansionScore > 0) {
-          sub = `扩 ${room.expansionScore.toFixed(1)}`;
-          subColor = '#86efac';
-        } else if (layers.remotes && room.remoteNetValue != null) {
-          sub = `${room.remoteNetValue >= 0 ? '+' : ''}${room.remoteNetValue.toFixed(1)}`;
-          subColor = '#38bdf8';
-        } else if (layers.resources && room.mineral) {
-          sub = room.mineral.type;
-          subColor = '#fb923c';
-        }
-
-        if (sub && cell >= 42) {
-          drawOutlinedText(ctx, room.roomName, cx, cy - fontSize * 0.55, '#f8fafc', maxW);
-          ctx.font = `600 ${Math.max(8, fontSize - 1)}px ui-monospace, monospace`;
-          drawOutlinedText(ctx, sub, cx, cy + fontSize * 0.62, subColor, maxW);
+        if (cell < 36) {
+          if ((room.role === 'owned' && effectiveLayers.owned) || (room.isExpansionTarget && effectiveLayers.expand)) {
+            ctx.font = '700 11px ui-monospace, monospace';
+            const tw = ctx.measureText(room.roomName).width + 8;
+            ctx.fillStyle = 'rgba(8, 11, 17, 0.88)';
+            ctx.fillRect(cx - tw / 2, cy - 8, tw, 16);
+            ctx.strokeStyle = room.role === 'owned' ? 'rgba(52, 211, 153, 0.75)' : 'rgba(250, 204, 21, 0.75)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(cx - tw / 2 + 0.5, cy - 7.5, tw - 1, 15);
+            ctx.fillStyle = room.role === 'owned' ? '#34d399' : '#facc15';
+            ctx.fillText(room.roomName, cx, cy);
+          }
         } else {
-          drawOutlinedText(ctx, room.roomName, cx, cy, '#f8fafc', maxW);
+          const fontSize = Math.max(9, Math.min(12, Math.floor(cell * 0.21)));
+          const maxW = Math.max(18, cell - 6);
+          ctx.font = `700 ${fontSize}px ui-monospace, monospace`;
+          let sub = '';
+          let subColor = '#cbd5e1';
+          if (room.rcl > 0) {
+            sub = `RCL${room.rcl}`;
+            subColor = room.role === 'owned' ? '#34d399' : room.role === 'hostile' ? '#fb7185' : '#2dd4bf';
+          } else if (effectiveLayers.expand && room.expansionScore > 0) {
+            sub = `扩 ${room.expansionScore.toFixed(1)}`;
+            subColor = '#86efac';
+          } else if (effectiveLayers.remotes && room.remoteNetValue != null) {
+            sub = `${room.remoteNetValue >= 0 ? '+' : ''}${room.remoteNetValue.toFixed(1)}`;
+            subColor = '#38bdf8';
+          } else if (effectiveLayers.resources && room.mineral) {
+            sub = room.mineral.type;
+            subColor = '#fb923c';
+          }
+
+          if (sub && cell >= 42) {
+            drawOutlinedText(ctx, room.roomName, cx, cy - fontSize * 0.55, '#f8fafc', maxW);
+            ctx.font = `600 ${Math.max(8, fontSize - 1)}px ui-monospace, monospace`;
+            drawOutlinedText(ctx, sub, cx, cy + fontSize * 0.62, subColor, maxW);
+          } else {
+            drawOutlinedText(ctx, room.roomName, cx, cy, '#f8fafc', maxW);
+          }
         }
       }
     }
@@ -1533,7 +1541,7 @@ export function EmpireMapView({
     }
     ctx.fillStyle = '#64748b';
     ctx.fillText('坐标', RULER_LEFT / 2, RULER_TOP / 2);
-  }, [snapshot, layers, activeShard, roomDetailsMap, selectedRoom, roomByCoord, pumpTerrainQueue]);
+  }, [snapshot, layers, panelOverlaysEnabled, activeShard, roomDetailsMap, selectedRoom, roomByCoord, pumpTerrainQueue]);
 
   drawRef.current = drawCanvas;
 
@@ -1544,7 +1552,7 @@ export function EmpireMapView({
 
   // Pulse animation when combat layer is enabled and attacked rooms exist
   useEffect(() => {
-    if (!layers.combat || alertRooms.length === 0) return undefined;
+    if (!panelOverlaysEnabled || !layers.combat || alertRooms.length === 0) return undefined;
     let frameId = 0;
     let lastDraw = 0;
     const tick = now => {
@@ -1556,7 +1564,7 @@ export function EmpireMapView({
     };
     frameId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frameId);
-  }, [layers.combat, alertRooms.length]);
+  }, [panelOverlaysEnabled, layers.combat, alertRooms.length]);
 
   useEffect(() => {
     const vp = viewportRef.current;
@@ -1790,6 +1798,43 @@ export function EmpireMapView({
             </div>
 
             <div className="flex flex-wrap items-center gap-1">
+              <Button
+                type="button"
+                variant={layers.mapVisual ? 'secondary' : 'outline'}
+                size="sm"
+                className="h-7 px-2 text-xs"
+                data-toggle-game-overlay="map"
+                aria-pressed={layers.mapVisual}
+                onClick={() => {
+                  setLayers(prev => ({...prev, mapVisual: !prev.mapVisual}));
+                  scheduleLiveCanvasDraw();
+                }}
+              >
+                {layers.mapVisual ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+                <span>游戏: MapVisual</span>
+                {layers.mapVisual && mapVisualStatus.count > 0 && (
+                  <Badge variant="warning" className="ml-0.5 h-4 px-1 font-mono text-[10px]">
+                    MV·{mapVisualStatus.count}
+                  </Badge>
+                )}
+              </Button>
+
+              <Button
+                type="button"
+                variant={panelOverlaysEnabled ? 'secondary' : 'outline'}
+                size="sm"
+                className="h-7 px-2 text-xs"
+                data-toggle-panel-overlay="true"
+                aria-pressed={panelOverlaysEnabled}
+                onClick={() => {
+                  setPanelOverlaysEnabled(v => !v);
+                  scheduleLiveCanvasDraw();
+                }}
+              >
+                {panelOverlaysEnabled ? <Layers className="size-3.5" /> : <EyeOff className="size-3.5" />}
+                <span>面板覆盖层</span>
+              </Button>
+
               <form onSubmit={handleSearchSubmit} className="relative w-28 sm:w-32">
                 <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
                 <Input
@@ -1868,13 +1913,13 @@ export function EmpireMapView({
               </Badge>
 
               <Badge
-                variant={liveRenderMode === 'fallback' ? 'warning' : 'outline'}
+                variant={liveRenderMode === 'error' ? 'destructive' : 'outline'}
                 data-live-render-mode={liveRenderMode}
                 data-live-render-error={liveRenderError || ''}
                 title={liveRenderError || undefined}
               >
-                {liveRenderMode === 'fallback'
-                  ? 'Canvas 2D 回退'
+                {liveRenderMode === 'error'
+                  ? 'WebGL 异常'
                   : liveRenderMode === 'webgl'
                     ? 'WebGL 1:1'
                     : '加载中…'}
@@ -1897,11 +1942,28 @@ export function EmpireMapView({
                 type="button"
                 variant={showRoomVisual ? 'secondary' : 'outline'}
                 size="sm"
+                data-toggle-game-overlay="room"
                 data-live-toggle-visual="true"
+                aria-pressed={showRoomVisual}
                 onClick={() => setShowRoomVisual(v => !v)}
               >
                 {showRoomVisual ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
-                <span>RoomVisual</span>
+                <span>游戏: RoomVisual</span>
+              </Button>
+
+              <Button
+                type="button"
+                variant={panelOverlaysEnabled ? 'secondary' : 'outline'}
+                size="sm"
+                data-toggle-panel-overlay="true"
+                aria-pressed={panelOverlaysEnabled}
+                onClick={() => {
+                  setPanelOverlaysEnabled(v => !v);
+                  scheduleLiveCanvasDraw();
+                }}
+              >
+                {panelOverlaysEnabled ? <Layers className="size-3.5" /> : <EyeOff className="size-3.5" />}
+                <span>面板覆盖层</span>
               </Button>
 
               <Button
@@ -2421,28 +2483,108 @@ export function EmpireMapView({
                 <CardHeader className="px-3.5">
                   <CardTitle className="flex items-center gap-1.5 text-xs font-semibold">
                     <Layers className="size-3.5 text-muted-foreground" />
-                    <span>图层开关与图例</span>
+                    <span>图层显示与图例</span>
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="px-3.5">
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {LAYER_CONFIG.map(layer => (
-                      <label
-                        key={layer.id}
-                        className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-muted/25 px-2 py-1.5 text-[11px] hover:bg-accent/40"
-                      >
-                        <Checkbox
-                          data-empire-layer={layer.id}
-                          checked={Boolean(layers[layer.id])}
-                          onCheckedChange={checked => setLayers(prev => ({...prev, [layer.id]: Boolean(checked)}))}
-                        />
-                        <span className="size-2 shrink-0 rounded-xs" style={{backgroundColor: layer.color}} />
-                        <span className="truncate text-foreground">{layer.label}</span>
-                      </label>
-                    ))}
+                <CardContent className="space-y-3 px-3.5">
+                  {/* Group 1: Base Map */}
+                  <div className="space-y-1.5" data-layer-group="base">
+                    <div className="text-[11px] font-medium text-muted-foreground">基础底图</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {BASE_LAYER_CONFIG.map(layer => (
+                        <label
+                          key={layer.id}
+                          className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-muted/25 px-2 py-1.5 text-[11px] hover:bg-accent/40"
+                        >
+                          <Checkbox
+                            data-empire-layer={layer.id}
+                            checked={Boolean(layers[layer.id])}
+                            onCheckedChange={checked => setLayers(prev => ({...prev, [layer.id]: Boolean(checked)}))}
+                          />
+                          <span className="size-2 shrink-0 rounded-xs" style={{backgroundColor: layer.color}} />
+                          <span className="truncate text-foreground">{layer.label}</span>
+                        </label>
+                      ))}
+                    </div>
                   </div>
 
-                  <div className="mt-2.5 border-t border-border pt-2.5" data-empire-link-legend="true">
+                  {/* Group 2: Game Overlays */}
+                  <div className="space-y-1.5 border-t border-border pt-2.5" data-layer-group="game">
+                    <div className="text-[11px] font-medium text-muted-foreground">游戏覆盖层（官方 / Bot 绘制）</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-muted/25 px-2 py-1.5 text-[11px] hover:bg-accent/40">
+                        <Checkbox
+                          data-empire-layer="mapVisual"
+                          checked={Boolean(layers.mapVisual)}
+                          onCheckedChange={checked => setLayers(prev => ({...prev, mapVisual: Boolean(checked)}))}
+                        />
+                        <span className="size-2 shrink-0 rounded-xs" style={{backgroundColor: '#facc15'}} />
+                        <span className="truncate text-foreground">大地图 MapVisual</span>
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-muted/25 px-2 py-1.5 text-[11px] hover:bg-accent/40">
+                        <Checkbox
+                          data-empire-layer="roomVisual"
+                          checked={Boolean(showRoomVisual)}
+                          onCheckedChange={checked => setShowRoomVisual(Boolean(checked))}
+                        />
+                        <span className="size-2 shrink-0 rounded-xs" style={{backgroundColor: '#38bdf8'}} />
+                        <span className="truncate text-foreground">1:1 房间 RoomVisual</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Group 3: Panel Overlays (with master switch) */}
+                  <div className="space-y-1.5 border-t border-border pt-2.5" data-layer-group="panel">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex cursor-pointer items-center gap-2 text-[11px] font-medium text-foreground">
+                        <Checkbox
+                          data-empire-layer="panelOverlaysEnabled"
+                          checked={panelOverlaysEnabled}
+                          onCheckedChange={checked => {
+                            setPanelOverlaysEnabled(Boolean(checked));
+                            scheduleLiveCanvasDraw();
+                          }}
+                        />
+                        <span>面板覆盖层（策略分析自绘）</span>
+                      </label>
+                      {!panelOverlaysEnabled && (
+                        <Badge variant="outline" className="h-4 px-1.5 text-[10px] text-muted-foreground">
+                          总开关已关闭
+                        </Badge>
+                      )}
+                    </div>
+
+                    <div
+                      className={cn(
+                        'grid grid-cols-2 gap-1.5 transition-opacity',
+                        !panelOverlaysEnabled && 'pointer-events-none opacity-45',
+                      )}
+                    >
+                      {PANEL_LAYER_CONFIG.map(layer => (
+                        <label
+                          key={layer.id}
+                          className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-muted/25 px-2 py-1.5 text-[11px] hover:bg-accent/40"
+                        >
+                          <Checkbox
+                            data-empire-layer={layer.id}
+                            disabled={!panelOverlaysEnabled}
+                            checked={Boolean(layers[layer.id])}
+                            onCheckedChange={checked => setLayers(prev => ({...prev, [layer.id]: Boolean(checked)}))}
+                          />
+                          <span className="size-2 shrink-0 rounded-xs" style={{backgroundColor: layer.color}} />
+                          <span className="truncate text-foreground">{layer.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div
+                    className={cn(
+                      'border-t border-border pt-2.5 transition-opacity',
+                      !panelOverlaysEnabled && 'opacity-45',
+                    )}
+                    data-empire-link-legend="true"
+                  >
                     <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">连线图例</div>
                     <div className="grid grid-cols-2 gap-x-2.5 gap-y-1">
                       {LINK_LEGEND_ITEMS.map(item => (

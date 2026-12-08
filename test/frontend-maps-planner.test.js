@@ -11,11 +11,13 @@ import {
 import {buildRoomMapObjectIndex, describeRoomTile} from '../frontend/lib/room-map.js';
 import {
   classifyRoomKindByName,
+  computeEffectiveEmpireLayers,
   computeFitRoomInViewportCamera,
   computeParallelLinkOffsets,
   computeRoomBounds,
   computeRoomScreenRect,
   computeVisibleRoomsForLiveStream,
+  DEFAULT_EMPIRE_LAYERS,
   EMPIRE_MAX_CELL_PX,
   formatRoomStoreEnergy,
   formatWorldX,
@@ -26,6 +28,8 @@ import {
   resolveSeamlessZoomFocus,
   SEAMLESS_LIVE_ENTER_CELL_PX,
   SEAMLESS_LIVE_EXIT_CELL_PX,
+  shouldDrawPanelRoomLabels,
+  shouldSkipEmpireRoom,
 } from '../frontend/lib/empire-map-helpers.js';
 import {
   buildTileTagIndex,
@@ -347,4 +351,49 @@ test('computeParallelLinkOffsets filters visible layers, groups undirected pairs
   });
   assert.equal(withoutCombat.length, 1);
   assert.equal(withoutCombat[0].link.kind, 'remote-active');
+
+  // Disabling panelOverlaysEnabled hides all strategic links
+  assert.deepEqual(
+    computeParallelLinkOffsets({links, rooms, layers: allLayers, panelOverlaysEnabled: false, view}),
+    [],
+  );
+  assert.equal(isEmpireLinkVisible({kind: 'remote-active'}, {...allLayers, panelOverlaysEnabled: false}), false);
+});
+
+test('overlay split helpers keep terrain/liveUnits/mapVisual independent while toggling panel overlays and roomLabels', () => {
+  assert.equal(DEFAULT_EMPIRE_LAYERS.roomLabels, true);
+  assert.equal(DEFAULT_EMPIRE_LAYERS.mapVisual, true);
+
+  // Turning off panelOverlaysEnabled must NOT suppress terrain, liveUnits, or mapVisual
+  const effectiveOff = computeEffectiveEmpireLayers({
+    layers: {...DEFAULT_EMPIRE_LAYERS, resources: true},
+    panelOverlaysEnabled: false,
+  });
+  assert.equal(effectiveOff.terrain, true);
+  assert.equal(effectiveOff.liveUnits, true);
+  assert.equal(effectiveOff.mapVisual, true);
+  assert.equal(effectiveOff.owned, false);
+  assert.equal(effectiveOff.remotes, false);
+  assert.equal(effectiveOff.combat, false);
+  assert.equal(effectiveOff.hostileNeutral, false);
+  assert.equal(effectiveOff.expand, false);
+  assert.equal(effectiveOff.resources, false);
+  assert.equal(effectiveOff.orders, false);
+  assert.equal(effectiveOff.roomLabels, false);
+
+  // Turning off panelOverlaysEnabled must NEVER skip hostile/neutral rooms (terrain/liveUnits still draw)
+  const hostileRoom = {roomName: 'E41N29', role: 'hostile'};
+  assert.equal(
+    shouldSkipEmpireRoom({room: hostileRoom, layers: {...DEFAULT_EMPIRE_LAYERS, hostileNeutral: false}, panelOverlaysEnabled: true}),
+    true,
+  );
+  assert.equal(
+    shouldSkipEmpireRoom({room: hostileRoom, layers: {...DEFAULT_EMPIRE_LAYERS, hostileNeutral: false}, panelOverlaysEnabled: false}),
+    false,
+  );
+
+  // Room labels require both panelOverlaysEnabled and layers.roomLabels
+  assert.equal(shouldDrawPanelRoomLabels({layers: DEFAULT_EMPIRE_LAYERS, panelOverlaysEnabled: true}), true);
+  assert.equal(shouldDrawPanelRoomLabels({layers: {...DEFAULT_EMPIRE_LAYERS, roomLabels: false}, panelOverlaysEnabled: true}), false);
+  assert.equal(shouldDrawPanelRoomLabels({layers: DEFAULT_EMPIRE_LAYERS, panelOverlaysEnabled: false}), false);
 });

@@ -313,7 +313,66 @@ export function formatRoomStoreEnergy(energy, legacyHasFlag = false) {
   return legacyHasFlag ? '有' : '无';
 }
 
+export const DEFAULT_EMPIRE_LAYERS = Object.freeze({
+  terrain: true,
+  liveUnits: true,
+  mapVisual: true,
+  owned: true,
+  remotes: true,
+  combat: true,
+  hostileNeutral: true,
+  expand: true,
+  resources: false,
+  orders: true,
+  roomLabels: true,
+});
+
+export function isHostileOrNeutralRole(role) {
+  return (
+    role === 'hostile'
+    || role === 'reserved-other'
+    || role === 'sk'
+    || role === 'highway'
+    || role === 'neutral'
+    || role === 'ally'
+  );
+}
+
+export function computeEffectiveEmpireLayers({layers = {}, panelOverlaysEnabled = true} = {}) {
+  const panelOn = Boolean(panelOverlaysEnabled);
+  return {
+    terrain: Boolean(layers.terrain),
+    liveUnits: Boolean(layers.liveUnits),
+    mapVisual: Boolean(layers.mapVisual),
+    panelOverlaysEnabled: panelOn,
+    owned: panelOn && Boolean(layers.owned),
+    remotes: panelOn && Boolean(layers.remotes),
+    combat: panelOn && Boolean(layers.combat),
+    hostileNeutral: panelOn && Boolean(layers.hostileNeutral),
+    expand: panelOn && Boolean(layers.expand),
+    resources: panelOn && Boolean(layers.resources),
+    orders: panelOn && Boolean(layers.orders),
+    roomLabels: panelOn && (layers.roomLabels !== false),
+  };
+}
+
+export function shouldSkipEmpireRoom({room, layers = {}, panelOverlaysEnabled = true} = {}) {
+  if (!room) return true;
+  if (!panelOverlaysEnabled) return false;
+  return Boolean(
+    !layers.hostileNeutral
+    && isHostileOrNeutralRole(room.role)
+    && !room.isExpansionTarget
+    && !room.remoteUnderAttack,
+  );
+}
+
+export function shouldDrawPanelRoomLabels({layers = {}, panelOverlaysEnabled = true} = {}) {
+  return Boolean(panelOverlaysEnabled && (layers.roomLabels !== false));
+}
+
 export function isEmpireLinkVisible(link, layers = {}) {
+  if (layers?.panelOverlaysEnabled === false) return false;
   if (!link || typeof link.kind !== 'string') return false;
   if (
     link.kind === 'remote-active'
@@ -336,9 +395,11 @@ export function computeParallelLinkOffsets({
   links = [],
   rooms = {},
   layers = {},
+  panelOverlaysEnabled = true,
   view = {offsetX: 0, offsetY: 0, cellPx: 42},
   spacingPx = null,
 } = {}) {
+  if (!panelOverlaysEnabled || layers?.panelOverlaysEnabled === false) return [];
   const cell = Number.isFinite(view?.cellPx) ? view.cellPx : 42;
   const offsetX = Number.isFinite(view?.offsetX) ? view.offsetX : 0;
   const offsetY = Number.isFinite(view?.offsetY) ? view.offsetY : 0;

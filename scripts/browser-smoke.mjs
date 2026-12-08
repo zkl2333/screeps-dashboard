@@ -563,6 +563,9 @@ try {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}});
   page.on('console', msg => {
     if (msg.type() === 'error') errors.push(`console: ${msg.text()}`);
+    if (msg.type() === 'warning' && msg.text().includes('[Resolver] already has key')) {
+      errors.push(`resolver-warning: ${msg.text()}`);
+    }
   });
   page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
   page.on('response', res => {
@@ -741,6 +744,18 @@ try {
   await page.waitForTimeout(250);
   assert.equal(empireSnapshotRequests, snapshotReqsAfterZoom, 'Live zoom/SSE updates must not refetch empire snapshot');
 
+  // Verify topbar independent overlay switches (Game MapVisual vs Panel Overlays)
+  await page.locator('[data-toggle-panel-overlay="true"]').click();
+  assert.equal(await page.locator('[data-toggle-panel-overlay="true"]').getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.locator('[data-empire-layer="roomLabels"]').isDisabled(), true);
+  await page.locator('[data-toggle-game-overlay="map"]').click();
+  assert.equal(await page.locator('[data-toggle-game-overlay="map"]').getAttribute('aria-pressed'), 'false');
+  await page.locator('[data-toggle-game-overlay="map"]').click();
+  await page.locator('[data-empire-map-visual-status="active"]').waitFor({timeout: 10_000});
+  await page.locator('[data-toggle-panel-overlay="true"]').click();
+  assert.equal(await page.locator('[data-toggle-panel-overlay="true"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('[data-empire-layer="roomLabels"]').isDisabled(), false);
+
   await page.locator('[data-empire-layer="resources"]').click();
   await page.waitForTimeout(200);
   await page.screenshot({path: join(artifactDir, 'shadcn-empire-map.png')});
@@ -781,13 +796,27 @@ try {
   await page.locator('[data-live-tick="true"]').getByText(/78,497,171/).waitFor({timeout: 10_000});
   await page.waitForFunction(() => {
     const mode = document.querySelector('[data-live-render-mode]')?.getAttribute('data-live-render-mode');
-    return mode === 'webgl' || mode === 'fallback';
+    return mode === 'webgl' || mode === 'error';
   }, null, {timeout: 15_000});
   const liveRenderInfo = await page.evaluate(() => ({
     mode: document.querySelector('[data-live-render-mode]')?.getAttribute('data-live-render-mode'),
     error: document.querySelector('[data-live-render-mode]')?.getAttribute('data-live-render-error'),
+    stageDirectCanvasCount: document.querySelectorAll('[data-live-stage-layer="true"] > canvas').length,
   }));
   console.log('LIVE_RENDER_INFO:', liveRenderInfo);
+  assert.equal(liveRenderInfo.mode, 'webgl', `Expected WebGL 1:1 mode, got ${liveRenderInfo.mode}: ${liveRenderInfo.error}`);
+  assert.equal(liveRenderInfo.error, '');
+  assert.equal(liveRenderInfo.stageDirectCanvasCount, 1);
+
+  // Verify 1:1 topbar overlay switches
+  await page.locator('[data-toggle-game-overlay="room"]').click();
+  assert.equal(await page.locator('[data-toggle-game-overlay="room"]').getAttribute('aria-pressed'), 'false');
+  await page.locator('[data-toggle-game-overlay="room"]').click();
+  assert.equal(await page.locator('[data-toggle-game-overlay="room"]').getAttribute('aria-pressed'), 'true');
+  await page.locator('[data-toggle-panel-overlay="true"]').click();
+  assert.equal(await page.locator('[data-toggle-panel-overlay="true"]').getAttribute('aria-pressed'), 'false');
+  await page.locator('[data-toggle-panel-overlay="true"]').click();
+  assert.equal(await page.locator('[data-toggle-panel-overlay="true"]').getAttribute('aria-pressed'), 'true');
 
   // Click tile (24, 23) where C_Worker_1 creep stands -> verify right inspector shows creep detail
   const tileClickPt = await page.evaluate(() => {

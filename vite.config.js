@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {defineConfig} from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import {ensureSvgDimensions} from './src/svg-dimensions.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCREEPS_IMAGES_DIR = path.resolve(__dirname, 'node_modules/@screeps/renderer-metadata/images');
@@ -36,6 +37,11 @@ function screepsRendererAssetsPlugin() {
           ext === '.svg' ? 'image/svg+xml' : ext === '.png' ? 'image/png' : 'application/octet-stream',
         );
         res.setHeader('Cache-Control', 'public, max-age=3600');
+        if (ext === '.svg') {
+          const svg = ensureSvgDimensions(fs.readFileSync(filePath, 'utf8'));
+          res.end(svg);
+          return;
+        }
         fs.createReadStream(filePath).pipe(res);
       });
     },
@@ -47,10 +53,13 @@ function screepsRendererAssetsPlugin() {
       for (const file of files) {
         const fullPath = path.join(SCREEPS_IMAGES_DIR, file);
         if (!fs.statSync(fullPath).isFile()) continue;
+        const source = file.toLowerCase().endsWith('.svg')
+          ? Buffer.from(ensureSvgDimensions(fs.readFileSync(fullPath, 'utf8')), 'utf8')
+          : fs.readFileSync(fullPath);
         this.emitFile({
           type: 'asset',
           fileName: `screeps-assets/${file}`,
-          source: fs.readFileSync(fullPath),
+          source,
         });
       }
     },

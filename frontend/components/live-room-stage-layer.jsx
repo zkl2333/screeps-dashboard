@@ -1,6 +1,8 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
+import {AlertTriangle, RotateCcw} from 'lucide-react';
+import {Button} from '@/components/ui/button';
 import {computeRoomScreenRect} from '@/lib/empire-map-helpers';
-import {drawFallbackRoomCanvas, drawRoomVisualOverlay} from '@/lib/live-room-visual-renderer';
+import {drawRoomVisualOverlay} from '@/lib/live-room-visual-renderer';
 import {
   clearOfficialRendererTerrainArtifacts,
   createOfficialGameRenderer,
@@ -65,15 +67,19 @@ export function LiveRoomStageLayer({
   onRenderModeChange,
 }) {
   const [renderMode, setRenderMode] = useState('loading');
+  const [renderError, setRenderError] = useState(null);
+  const [rendererEpoch, setRendererEpoch] = useState(0);
 
   const layerRef = useRef(null);
   const clipHostRef = useRef(null);
   const stageHostRef = useRef(null);
-  const fallbackCanvasRef = useRef(null);
   const overlayCanvasRef = useRef(null);
 
   const rendererRef = useRef(null);
   const rendererReadyRef = useRef(false);
+  const initializingRef = useRef(false);
+  const isReleasingRef = useRef(false);
+  const listenersRef = useRef(null);
   const renderModeRef = useRef('loading');
   const terrainAppliedRef = useRef(false);
   const lastTickAtRef = useRef(0);
@@ -101,7 +107,32 @@ export function LiveRoomStageLayer({
   const updateRenderMode = useCallback((mode, errorMsg = null) => {
     renderModeRef.current = mode;
     setRenderMode(mode);
+    setRenderError(errorMsg);
     onRenderModeChangeRef.current?.(mode, errorMsg);
+  }, []);
+
+  const releaseCurrentRenderer = useCallback(() => {
+    isReleasingRef.current = true;
+    const listeners = listenersRef.current;
+    listenersRef.current = null;
+    if (listeners?.canvas) {
+      listeners.canvas.removeEventListener('webglcontextlost', listeners.onLost);
+      listeners.canvas.removeEventListener('webglcontextrestored', listeners.onRestored);
+    }
+    rendererReadyRef.current = false;
+    const r = rendererRef.current;
+    rendererRef.current = null;
+    if (r) {
+      try {
+        r.release();
+      } catch {
+        // ignore release errors
+      }
+    }
+    if (stageHostRef.current) {
+      stageHostRef.current.innerHTML = '';
+    }
+    isReleasingRef.current = false;
   }, []);
 
   const getHostCamera = useCallback((overrideView = null) => {
@@ -121,7 +152,7 @@ export function LiveRoomStageLayer({
     };
   }, [viewRef, rulerLeft, rulerTop]);
 
-  const drawFallbackAndOverlay = useCallback((overrideView = null) => {
+  const drawOverlay = useCallback((overrideView = null) => {
     if (!activeRef.current) return;
     const layer = layerRef.current;
     if (!layer) return;
@@ -135,31 +166,6 @@ export function LiveRoomStageLayer({
     const dpr = window.devicePixelRatio || 1;
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
-
-    if (renderModeRef.current === 'fallback') {
-      const fb = fallbackCanvasRef.current;
-      if (fb) {
-        if (fb.width !== targetW || fb.height !== targetH) {
-          fb.width = targetW;
-          fb.height = targetH;
-          fb.style.width = `${width}px`;
-          fb.style.height = `${height}px`;
-        }
-        const ctx = fb.getContext('2d');
-        if (ctx) {
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          drawFallbackRoomCanvas(ctx, {
-            terrain: terrainRef.current,
-            objects: roomStateRef.current?.objects || {},
-            flags: roomStateRef.current?.flags || '',
-            selfUserId: selfUserIdRef.current,
-            camera: cam,
-            width,
-            height,
-          });
-        }
-      }
-    }
 
     const overlay = overlayCanvasRef.current;
     if (overlay) {
@@ -216,8 +222,8 @@ export function LiveRoomStageLayer({
       }
     }
 
-    drawFallbackAndOverlay(overrideView);
-  }, [getHostCamera, drawFallbackAndOverlay]);
+    drawOverlay(overrideView);
+  }, [getHostCamera, drawOverlay]);
 
   const pushStateToRenderer = useCallback((nextState, nextTerrain, nextSelfId, isSnapshot = false) => {
     if (!activeRef.current) return;
@@ -259,18 +265,13 @@ export function LiveRoomStageLayer({
       });
       renderer.applyState(prepared, tickDuration);
     } catch (err) {
-      updateRenderMode('fallback', `applyState: ${err?.message || String(err)}`);
-      try {
-        renderer.release();
-      } catch {
-        // ignore
-      }
-      rendererRef.current = null;
-      rendererReadyRef.current = false;
-      if (stageHostRef.current) stageHostRef.current.innerHTML = '';
-      drawFallbackAndOverlay();
+      console.error('[LiveRoomStageLayer] applyState failed:', err);
+      const errMsg = `applyState: ${err?.message || String(err)}`;
+      updateRenderMode('error', errMsg);
+      releaseCurrentRenderer();
+      drawOverlay();
     }
-  }, [updateRenderMode, drawFallbackAndOverlay]);
+  }, [updateRenderMode, releaseCurrentRenderer, drawOverlay]);
 
   // Expose imperative controller so parent pan/zoom stays 100% frame-locked without React render lag
   useEffect(() => {
@@ -278,109 +279,102 @@ export function LiveRoomStageLayer({
     controllerRef.current = {
       syncCamera,
       pushState: pushStateToRenderer,
-      redrawOverlay: drawFallbackAndOverlay,
+      redrawOverlay: drawOverlay,
       setHoveredTile(tile) {
         hoveredTileRef.current = tile || null;
-        drawFallbackAndOverlay();
+        drawOverlay();
       },
     };
     return () => {
       if (controllerRef.current) controllerRef.current = null;
     };
-  }, [controllerRef, syncCamera, pushStateToRenderer, drawFallbackAndOverlay]);
+  }, [controllerRef, syncCamera, pushStateToRenderer, drawOverlay]);
 
-  // Persistent WebGL GameRenderer instance reused across 1:1 focus entries until parent unmount
+  // Persistent WebGL GameRenderer instance reused across 1:1 focus entries; rebuilds on retry or context restore
   useEffect(() => {
     let cancelled = false;
     const host = stageHostRef.current;
     const layer = layerRef.current;
     if (!host || !layer) return undefined;
 
-    rendererReadyRef.current = false;
+    initializingRef.current = true;
+    releaseCurrentRenderer();
     terrainAppliedRef.current = false;
     prevGameTimeRef.current = null;
     lastTickAtRef.current = 0;
-    host.innerHTML = '';
     updateRenderMode('loading', null);
 
     const initWidth = Math.max(100, layer.clientWidth || 800);
     const initHeight = Math.max(100, layer.clientHeight || 600);
 
     (async () => {
+      let localRenderer = null;
       try {
-        const renderer = await createOfficialGameRenderer({
+        localRenderer = await createOfficialGameRenderer({
           width: initWidth,
           height: initHeight,
           selfUserId: selfUserIdRef.current,
         });
         if (cancelled) {
-          renderer.release();
+          localRenderer.release();
           return;
         }
 
-        rendererRef.current = renderer;
-        await renderer.init(host);
+        rendererRef.current = localRenderer;
+        await localRenderer.init(host);
         if (cancelled) {
-          renderer.release();
+          releaseCurrentRenderer();
           return;
         }
 
-        const canvas = renderer.app?.view;
+        const canvas = localRenderer.app?.view;
         if (canvas) {
           canvas.style.display = 'block';
-          canvas.addEventListener('webglcontextlost', evt => {
+          const onLost = evt => {
             evt.preventDefault();
-            if (cancelled) return;
-            updateRenderMode('fallback', 'webglcontextlost');
-            try {
-              renderer.release();
-            } catch {
-              // ignore
-            }
-            rendererRef.current = null;
+            if (cancelled || isReleasingRef.current) return;
             rendererReadyRef.current = false;
-            host.innerHTML = '';
-            drawFallbackAndOverlay();
-          });
+            updateRenderMode('error', 'WebGL 上下文丢失，等待恢复…');
+          };
+          const onRestored = () => {
+            if (cancelled || isReleasingRef.current) return;
+            releaseCurrentRenderer();
+            setRendererEpoch(n => n + 1);
+          };
+          canvas.addEventListener('webglcontextlost', onLost);
+          canvas.addEventListener('webglcontextrestored', onRestored);
+          listenersRef.current = {canvas, onLost, onRestored};
         }
 
+        initializingRef.current = false;
         rendererReadyRef.current = true;
         updateRenderMode('webgl', null);
         if (activeRef.current) {
           syncCamera();
           pushStateToRenderer(roomStateRef.current, terrainRef.current, selfUserIdRef.current, true);
-          drawFallbackAndOverlay();
+          drawOverlay();
         } else {
-          pauseOfficialRenderer(renderer);
+          pauseOfficialRenderer(localRenderer);
         }
       } catch (err) {
+        initializingRef.current = false;
         if (cancelled) return;
-        updateRenderMode('fallback', err?.message || String(err));
-        rendererRef.current = null;
-        rendererReadyRef.current = false;
-        host.innerHTML = '';
+        console.error('[LiveRoomStageLayer] WebGL init failed:', err);
+        releaseCurrentRenderer();
+        updateRenderMode('error', err?.message || String(err));
         if (activeRef.current) {
           syncCamera();
-          drawFallbackAndOverlay();
+          drawOverlay();
         }
       }
     })();
 
     return () => {
       cancelled = true;
-      rendererReadyRef.current = false;
-      const r = rendererRef.current;
-      rendererRef.current = null;
-      if (r) {
-        try {
-          r.release();
-        } catch {
-          // ignore
-        }
-      }
-      if (host) host.innerHTML = '';
+      initializingRef.current = false;
+      releaseCurrentRenderer();
     };
-  }, [updateRenderMode, syncCamera, pushStateToRenderer, drawFallbackAndOverlay]);
+  }, [rendererEpoch, updateRenderMode, releaseCurrentRenderer, syncCamera, pushStateToRenderer, drawOverlay]);
 
   // Pause/resume WebGL ticker on focus exit/re-entry and reset room objects on cross-room switch
   useEffect(() => {
@@ -393,8 +387,13 @@ export function LiveRoomStageLayer({
       if (rendererReadyRef.current && renderer && renderModeRef.current === 'webgl') {
         pauseOfficialRenderer(renderer);
       }
-      clearCanvasSurface(fallbackCanvasRef.current);
       clearCanvasSurface(overlayCanvasRef.current);
+      return;
+    }
+
+    if (renderModeRef.current === 'error' && !initializingRef.current) {
+      setRendererEpoch(n => n + 1);
+      syncCamera();
       return;
     }
 
@@ -408,8 +407,6 @@ export function LiveRoomStageLayer({
       resumeOfficialRenderer(renderer, layerRef.current);
       onRenderModeChangeRef.current?.('webgl', null);
       pushStateToRenderer(roomStateRef.current, terrainRef.current, selfUserIdRef.current, true);
-    } else if (renderModeRef.current === 'fallback') {
-      onRenderModeChangeRef.current?.('fallback', null);
     }
     syncCamera();
   }, [active, shard, roomName, pushStateToRenderer, syncCamera]);
@@ -424,8 +421,8 @@ export function LiveRoomStageLayer({
   // Redraw overlay on visual toggle or selection/hover change
   useEffect(() => {
     if (!active) return;
-    drawFallbackAndOverlay();
-  }, [active, showVisual, selectedTile, hoveredTile, drawFallbackAndOverlay]);
+    drawOverlay();
+  }, [active, showVisual, selectedTile, hoveredTile, drawOverlay]);
 
   // ResizeObserver
   useEffect(() => {
@@ -445,8 +442,8 @@ export function LiveRoomStageLayer({
     return () => ro.disconnect();
   }, [syncCamera]);
 
-  const showStageSurface = active && renderMode !== 'loading' && Boolean(
-    roomState || isValidTerrainString(terrain) || renderMode === 'fallback',
+  const showStageSurface = active && renderMode === 'webgl' && Boolean(
+    roomState || isValidTerrainString(terrain),
   );
 
   return (
@@ -471,16 +468,12 @@ export function LiveRoomStageLayer({
       <div
         ref={clipHostRef}
         className={cn(
-          'pointer-events-none absolute inset-0 transition-opacity duration-150',
+          'pointer-events-none absolute inset-0',
+          renderMode === 'webgl' ? 'transition-opacity duration-150' : 'invisible',
           showStageSurface ? 'opacity-100' : 'opacity-0',
         )}
       >
         <div ref={stageHostRef} className="absolute inset-0" data-live-webgl-host="true" />
-        <canvas
-          ref={fallbackCanvasRef}
-          data-live-fallback-canvas="true"
-          className={cn('pointer-events-none absolute inset-0', renderMode !== 'fallback' && 'hidden')}
-        />
       </div>
 
       <canvas
@@ -488,6 +481,35 @@ export function LiveRoomStageLayer({
         data-live-overlay-canvas="true"
         className="pointer-events-none absolute inset-0"
       />
+
+      {active && renderMode === 'error' && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-4">
+          <div
+            data-live-error-card="true"
+            onMouseDown={e => e.stopPropagation()}
+            onDoubleClick={e => e.stopPropagation()}
+            className="pointer-events-auto flex max-w-md flex-col items-center gap-2.5 rounded-xl border border-rose-500/40 bg-zinc-950/92 px-5 py-4 text-center text-xs text-zinc-100 shadow-xl backdrop-blur"
+          >
+            <div className="flex items-center gap-1.5 font-semibold text-rose-400">
+              <AlertTriangle className="size-4" />
+              <span>WebGL 1:1 渲染异常</span>
+            </div>
+            <p className="max-h-24 w-full overflow-y-auto break-words font-mono text-[11px] text-zinc-300">
+              {renderError || 'WebGL 初始化或渲染失败'}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-live-retry-webgl="true"
+              onClick={() => setRendererEpoch(n => n + 1)}
+            >
+              <RotateCcw className="size-3.5" />
+              <span>重试 WebGL</span>
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
