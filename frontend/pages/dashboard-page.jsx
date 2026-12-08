@@ -15,6 +15,7 @@ import {CommandPalette} from '@/components/command-palette';
 import {useDashboard} from '@/hooks/use-dashboard';
 import {useAlerts, useConsoleLogs, useHeartbeats, useHubStream, useSystemStatus} from '@/hooks/use-hub';
 import {getActiveShards} from '@/lib/selectors';
+import {resolveServerKind} from '@/lib/leaderboard-helpers';
 import {cn} from '@/lib/utils';
 
 function readInitialRoute() {
@@ -71,10 +72,27 @@ export function DashboardPage() {
   });
   const systemStatus = useSystemStatus();
 
-  const shards = useMemo(
-    () => getActiveShards(overview, heartbeats.shards),
-    [overview, heartbeats.shards],
+  const serverKind = useMemo(
+    () => (config ? resolveServerKind(config) : null),
+    [config],
   );
+
+  const shards = useMemo(() => {
+    const list = getActiveShards(overview, heartbeats.shards);
+    if (serverKind === 'season') {
+      return ['shardSeason'];
+    }
+    if (serverKind === 'main') {
+      return list.filter(s => s !== 'shardSeason');
+    }
+    return list;
+  }, [overview, heartbeats.shards, serverKind]);
+
+  useEffect(() => {
+    if (serverKind === 'season' && selectedShard !== 'all' && selectedShard !== 'shardSeason') {
+      setSelectedShard('shardSeason');
+    }
+  }, [serverKind, selectedShard]);
 
   useEffect(() => {
     const html = document.documentElement;
@@ -238,6 +256,8 @@ export function DashboardPage() {
                 <EmpireMapView
                   initialShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
                   availableShards={shards}
+                  serverConfig={config}
+                  configReady={Boolean(config)}
                   onOpenPlanSim={handleOpenPlanSim}
                   onOpenRoom={handleOpenRoom}
                 />
@@ -248,6 +268,7 @@ export function DashboardPage() {
                   rooms={overview?.rooms || []}
                   shards={shards}
                   defaultShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
+                  serverConfig={config}
                   pendingTarget={pendingPlanTarget}
                   onClearPendingTarget={handleClearPendingPlanTarget}
                 />

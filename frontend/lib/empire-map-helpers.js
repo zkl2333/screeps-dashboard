@@ -1,3 +1,5 @@
+export const OFFICIAL_EMPIRE_SHARDS = ['shard2', 'shard3', 'shardX', 'shard0', 'shard1'];
+export const SEASON_EMPIRE_SHARDS = ['shardSeason'];
 export const EMPIRE_SHARDS = ['shard2', 'shard3', 'shardX', 'shardSeason', 'shard0', 'shard1'];
 
 export const ROLE_META = Object.freeze({
@@ -36,16 +38,38 @@ export function formatWorldY(wy) {
   return wy < 0 ? `N${-wy - 1}` : `S${wy}`;
 }
 
-export function mergeEmpireShards(snapshotShards = [], overviewShards = []) {
+export function mergeEmpireShards(snapshotShards = [], overviewShards = [], options = {}) {
+  const serverKind = options?.serverKind || null;
+  if (serverKind === 'season') {
+    const seasonList = [...(snapshotShards || []), ...(overviewShards || [])]
+      .filter(s => typeof s === 'string' && s === 'shardSeason');
+    return seasonList.length > 0 ? ['shardSeason'] : [...SEASON_EMPIRE_SHARDS];
+  }
+
+  const baseShards = serverKind === 'main' ? OFFICIAL_EMPIRE_SHARDS : EMPIRE_SHARDS;
   const seen = new Set();
   const list = [];
-  for (const s of [...EMPIRE_SHARDS, ...(snapshotShards || []), ...(overviewShards || [])]) {
-    if (typeof s === 'string' && s && !seen.has(s)) {
+  for (const s of [...baseShards, ...(snapshotShards || []), ...(overviewShards || [])]) {
+    if (typeof s !== 'string' || !s) continue;
+    if (serverKind === 'main' && s === 'shardSeason') continue;
+    if (!seen.has(s)) {
       seen.add(s);
       list.push(s);
     }
   }
   return list;
+}
+
+export function resolveInitialEmpireShard({selectedShard, defaultShard, availableShards = [], serverKind = null} = {}) {
+  if (serverKind === 'season') return 'shardSeason';
+  if (selectedShard && selectedShard !== 'all') {
+    if (serverKind !== 'main' || selectedShard !== 'shardSeason') return selectedShard;
+  }
+  if (defaultShard) {
+    if (serverKind !== 'main' || defaultShard !== 'shardSeason') return defaultShard;
+  }
+  const firstValid = (availableShards || []).find(s => typeof s === 'string' && s && (serverKind !== 'main' || s !== 'shardSeason'));
+  return firstValid || 'shard2';
 }
 
 export function computeRoomBounds(roomList = []) {

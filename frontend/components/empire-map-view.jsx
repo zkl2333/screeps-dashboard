@@ -21,14 +21,15 @@ import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {api} from '../lib/api.js';
 import {
   computeRoomBounds,
-  EMPIRE_SHARDS,
   formatWorldX,
   formatWorldY,
   KIND_LABELS,
   mergeEmpireShards,
+  resolveInitialEmpireShard,
   ROLE_META,
   STATUS_LABELS,
 } from '../lib/empire-map-helpers.js';
+import {resolveServerKind} from '../lib/leaderboard-helpers.js';
 import {decodeTerrainMask, isValidTerrainString, seedRoomTerrainCache} from '../lib/terrain-cache.js';
 import {cn} from '../lib/utils.js';
 
@@ -186,11 +187,22 @@ function drawRoomPreviewCanvas(canvas, detail) {
 export function EmpireMapView({
   initialShard = 'shard2',
   availableShards = [],
+  serverConfig = null,
+  configReady = true,
   onOpenPlanSim,
   onOpenRoom,
 }) {
-  const [activeShard, setActiveShard] = useState(
-    EMPIRE_SHARDS.includes(initialShard) ? initialShard : 'shard2',
+  const serverKind = useMemo(
+    () => (serverConfig ? resolveServerKind(serverConfig) : null),
+    [serverConfig],
+  );
+  const [activeShard, setActiveShard] = useState(() =>
+    resolveInitialEmpireShard({
+      selectedShard: initialShard,
+      defaultShard: serverConfig?.defaultShard,
+      availableShards,
+      serverKind,
+    }),
   );
   const [snapshot, setSnapshot] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -233,13 +245,33 @@ export function EmpireMapView({
   const offscreenTerrainRef = useRef(new Map());
   const activeShardRef = useRef(activeShard);
   activeShardRef.current = activeShard;
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const roomDetailsRef = useRef(roomDetailsMap);
+  roomDetailsRef.current = roomDetailsMap;
+  const snapshotReqIdRef = useRef(0);
+  const detailReqIdRef = useRef(0);
+  const fittedShardRef = useRef(null);
 
   const drawRef = useRef(null);
 
   const shardOptions = useMemo(
-    () => mergeEmpireShards(snapshot?.meta?.availableShards, availableShards),
-    [snapshot?.meta?.availableShards, availableShards],
+    () => mergeEmpireShards(snapshot?.meta?.availableShards, availableShards, {serverKind}),
+    [snapshot?.meta?.availableShards, availableShards, serverKind],
   );
+
+  useEffect(() => {
+    if (!configReady) return;
+    const preferred = resolveInitialEmpireShard({
+      selectedShard: activeShard,
+      defaultShard: serverConfig?.defaultShard || initialShard,
+      availableShards: shardOptions,
+      serverKind,
+    });
+    if (!shardOptions.includes(activeShard) || (serverKind === 'season' && activeShard !== 'shardSeason')) {
+      setActiveShard(preferred);
+    }
+  }, [configReady, serverKind, serverConfig?.defaultShard, initialShard, shardOptions, activeShard]);
 
   const roomByCoord = useMemo(() => {
     const map = new Map();
@@ -287,11 +319,12 @@ export function EmpireMapView({
     drawRef.current?.();
   }, []);
 
-  const fitToOwnedCluster = useCallback((snap = snapshot) => {
-    const rooms = Object.values(snap?.rooms || {});
+  const fitToOwnedCluster = useCallback((snap) => {
+    const targetSnap = snap ?? snapshotRef.current;
+    const rooms = Object.values(targetSnap?.rooms || {});
     const owned = rooms.filter(r => r.role === 'owned');
     if (owned.length === 0) {
-      fitToBounds(snap?.meta?.bounds || computeRoomBounds(rooms));
+      fitToBounds(targetSnap?.meta?.bounds || computeRoomBounds(rooms));
       return;
     }
     const ownedNames = new Set(owned.map(r => r.roomName));
@@ -299,20 +332,28 @@ export function EmpireMapView({
       r => r.role === 'owned' || (r.origin && ownedNames.has(r.origin)) || r.isExpansionTarget,
     );
     fitToBounds(computeRoomBounds(cluster.length ? cluster : owned), 1.6);
-  }, [snapshot, fitToBounds]);
+  }, [fitToBounds]);
 
-  const fitToAllRooms = useCallback((snap = snapshot) => {
-    const rooms = Object.values(snap?.rooms || {});
-    fitToBounds(snap?.meta?.bounds || computeRoomBounds(rooms), 1.2);
-  }, [snapshot, fitToBounds]);
+  const fitToAllRooms = useCallback((snap) => {
+    const targetSnap = snap ?? snapshotRef.current;
+    const rooms = Object.values(targetSnap?.rooms || {});
+    fitToBounds(targetSnap?.meta?.bounds || computeRoomBounds(rooms), 1.2);
+  }, [fitToBounds]);
 
   const loadSnapshot = useCallback(async (shardName, forceRefresh = false) => {
+    if (!shardName) return;
+    const reqId = ++snapshotReqIdRef.current;
+    if (fittedShardRef.current !== shardName) {
+      terrainQueueRef.current = [];
+      terrainQueuedRef.current.clear();
+    }
     setLoading(true);
     setError(null);
     setRefreshNote('');
     try {
       const url = `/api/empire-map/snapshot?shard=${encodeURIComponent(shardName)}${forceRefresh ? '&refresh=1' : ''}`;
       const res = await api(url);
+      if (reqId !== snapshotReqIdRef.current) return;
       if (!res?.ok || !res?.snapshot) {
         throw new Error(res?.error || '未能获取帝国大地图快照');
       }
@@ -341,17 +382,31 @@ export function EmpireMapView({
 
       const firstOwned = Object.values(nextSnap.rooms || {}).find(r => r.role === 'owned');
       setSelectedRoom(prev => (prev && nextSnap.rooms?.[prev] ? prev : (firstOwned?.roomName || Object.keys(nextSnap.rooms || {})[0] || null)));
-      requestAnimationFrame(() => fitToOwnedCluster(nextSnap));
+
+      const shouldAutoFit = fittedShardRef.current !== shardName;
+      if (shouldAutoFit) {
+        fittedShardRef.current = shardName;
+        requestAnimationFrame(() => {
+          if (activeShardRef.current === shardName) {
+            fitToOwnedCluster(nextSnap);
+          }
+        });
+      }
     } catch (e) {
+      if (reqId !== snapshotReqIdRef.current) return;
       setError(e.message);
     } finally {
-      setLoading(false);
+      if (reqId === snapshotReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [fitToOwnedCluster]);
 
   useEffect(() => {
+    if (!configReady) return;
+    if (serverKind === 'season' && activeShard !== 'shardSeason') return;
     void loadSnapshot(activeShard, false);
-  }, [activeShard, loadSnapshot]);
+  }, [configReady, serverKind, activeShard, loadSnapshot]);
 
   const pumpTerrainQueue = useCallback(() => {
     while (terrainActiveRef.current < TERRAIN_MAX_CONCURRENCY && terrainQueueRef.current.length > 0) {
@@ -383,12 +438,14 @@ export function EmpireMapView({
   const ensureRoomDetail = useCallback(async (roomName, forceRefresh = false) => {
     if (!roomName) return;
     const key = `${activeShard}/${roomName}`;
-    if (!forceRefresh && roomDetailsMap.has(key)) return;
+    if (!forceRefresh && roomDetailsRef.current.has(key)) return;
+    const reqId = ++detailReqIdRef.current;
     setDetailLoading(true);
     setDetailError(null);
     try {
       const url = `/api/empire-map/room-detail?shard=${encodeURIComponent(activeShard)}&room=${encodeURIComponent(roomName)}${forceRefresh ? '&refresh=1' : ''}`;
       const res = await api(url);
+      if (reqId !== detailReqIdRef.current) return;
       if (!res?.ok || !res?.detail) {
         throw new Error(res?.error || '读取房间详情失败');
       }
@@ -401,11 +458,14 @@ export function EmpireMapView({
         return next;
       });
     } catch (e) {
+      if (reqId !== detailReqIdRef.current) return;
       setDetailError(e.message);
     } finally {
-      setDetailLoading(false);
+      if (reqId === detailReqIdRef.current) {
+        setDetailLoading(false);
+      }
     }
-  }, [activeShard, roomDetailsMap]);
+  }, [activeShard]);
 
   useEffect(() => {
     if (selectedRoom) {
@@ -840,6 +900,19 @@ export function EmpireMapView({
     return () => ro.disconnect();
   }, []);
 
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const handleWheel = e => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      zoomAt(factor, e.clientX - rect.left, e.clientY - rect.top);
+    };
+    canvas.addEventListener('wheel', handleWheel, {passive: false});
+    return () => canvas.removeEventListener('wheel', handleWheel);
+  }, [zoomAt]);
+
   function getRoomAtPointer(clientX, clientY) {
     const canvas = canvasRef.current;
     if (!canvas) return null;
@@ -870,15 +943,25 @@ export function EmpireMapView({
       {/* Top Control Bar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 shadow-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <Tabs value={activeShard} onValueChange={setActiveShard}>
-            <TabsList>
-              {shardOptions.map(s => (
-                <TabsTrigger key={s} value={s} data-empire-shard={s} className="font-mono">
-                  {s}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+          {shardOptions.length > 1 ? (
+            <Tabs value={activeShard} onValueChange={setActiveShard}>
+              <TabsList>
+                {shardOptions.map(s => (
+                  <TabsTrigger key={s} value={s} data-empire-shard={s} className="font-mono">
+                    {s}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+          ) : (
+            <Badge
+              variant="secondary"
+              data-empire-shard={shardOptions[0] || activeShard}
+              className="h-7 px-2.5 font-mono text-xs"
+            >
+              {shardOptions[0] || activeShard}
+            </Badge>
+          )}
 
           <Button
             type="button"
@@ -1033,13 +1116,6 @@ export function EmpireMapView({
             onMouseLeave={() => {
               dragRef.current.active = false;
               setHoveredRoom(null);
-            }}
-            onWheel={e => {
-              e.preventDefault();
-              const rect = canvasRef.current?.getBoundingClientRect();
-              if (!rect) return;
-              const factor = e.deltaY < 0 ? 1.15 : 0.87;
-              zoomAt(factor, e.clientX - rect.left, e.clientY - rect.top);
             }}
           />
 

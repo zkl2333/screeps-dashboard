@@ -14,6 +14,7 @@ import {
   formatWorldX,
   formatWorldY,
   mergeEmpireShards,
+  resolveInitialEmpireShard,
 } from '../frontend/lib/empire-map-helpers.js';
 import {
   buildTileTagIndex,
@@ -81,6 +82,24 @@ test('empire-map-helpers formats world coordinates and merges shard lists', () =
   const merged = mergeEmpireShards(['shard3', 'shardCustom'], ['shard2', 'shardX']);
   assert.ok(merged.includes('shardSeason'));
   assert.ok(merged.includes('shardCustom'));
+
+  assert.deepEqual(
+    mergeEmpireShards(['shard0', 'shard2', 'shardSeason'], ['shard3'], {serverKind: 'season'}),
+    ['shardSeason'],
+  );
+  const officialOnly = mergeEmpireShards(['shardSeason', 'shard2'], ['shard3'], {serverKind: 'main'});
+  assert.ok(!officialOnly.includes('shardSeason'));
+  assert.ok(officialOnly.includes('shard2'));
+  assert.ok(officialOnly.includes('shard3'));
+
+  assert.equal(
+    resolveInitialEmpireShard({selectedShard: 'shard2', defaultShard: 'shard2', serverKind: 'season'}),
+    'shardSeason',
+  );
+  assert.equal(
+    resolveInitialEmpireShard({selectedShard: 'shardSeason', defaultShard: 'shard2', serverKind: 'main'}),
+    'shard2',
+  );
 
   const bounds = computeRoomBounds([{wx: -2, wy: 3}, {wx: 5, wy: -4}]);
   assert.deepEqual(bounds, {minX: -2, maxX: 5, minY: -4, maxY: 3});

@@ -62,67 +62,95 @@ export function Topbar({
 
         <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
 
-        {/* Mobile shard select */}
-        <div className="sm:hidden">
-          <Select value={selectedShard} onValueChange={onSelectShard}>
-            <SelectTrigger className="h-7 w-28 font-mono text-xs" aria-label="选择镜面">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部镜面</SelectItem>
-              {shards.map(shard => (
-                <SelectItem key={shard} value={shard}>{shard}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Desktop/Tablet shard switcher pills */}
-        <div className="hidden items-center gap-1 rounded-lg bg-muted/60 p-0.5 sm:flex">
-          <button
-            type="button"
-            onClick={() => onSelectShard('all')}
-            className={cn(
-              'shrink-0 rounded-md px-2 py-1 text-xs font-medium transition-colors',
-              selectedShard === 'all'
-                ? 'bg-background text-foreground shadow-xs dark:bg-card'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            全部镜面
-          </button>
-
-          {shards.map(shard => {
-            const hb = hbMap.get(shard);
-            const active = selectedShard === shard;
+        {shards.length === 1 ? (
+          (() => {
+            const onlyShard = shards[0];
+            const hb = hbMap.get(onlyShard);
             const dotColor = hb?.state === 'down'
               ? 'bg-rose-500'
               : hb?.state === 'suspect'
                 ? 'bg-amber-500'
                 : 'bg-emerald-500';
             return (
+              <div
+                className="flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs"
+                data-topbar-single-shard={onlyShard}
+              >
+                <span className={cn('size-1.5 rounded-full', dotColor)} />
+                <span className="font-mono font-medium text-foreground">{onlyShard}</span>
+                {hb?.lastGameTick != null && (
+                  <span className="hidden font-mono text-[11px] text-muted-foreground tabular-nums sm:inline">
+                    #{hb.lastGameTick.toLocaleString('zh-CN')}
+                  </span>
+                )}
+              </div>
+            );
+          })()
+        ) : (
+          <>
+            {/* Mobile shard select */}
+            <div className="sm:hidden">
+              <Select value={selectedShard} onValueChange={onSelectShard}>
+                <SelectTrigger className="h-7 w-28 font-mono text-xs" aria-label="选择镜面">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部镜面</SelectItem>
+                  {shards.map(shard => (
+                    <SelectItem key={shard} value={shard}>{shard}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Desktop/Tablet shard switcher pills */}
+            <div className="hidden items-center gap-1 rounded-lg bg-muted/60 p-0.5 sm:flex">
               <button
-                key={shard}
                 type="button"
-                onClick={() => onSelectShard(active ? 'all' : shard)}
+                onClick={() => onSelectShard('all')}
                 className={cn(
-                  'flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors',
-                  active
+                  'shrink-0 rounded-md px-2 py-1 text-xs font-medium transition-colors',
+                  selectedShard === 'all'
                     ? 'bg-background text-foreground shadow-xs dark:bg-card'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                <span className={cn('size-1.5 rounded-full', dotColor)} />
-                <span className="font-mono font-medium">{shard}</span>
-                {hb?.lastGameTick != null && (
-                  <span className="hidden font-mono text-[11px] text-muted-foreground tabular-nums xl:inline">
-                    #{hb.lastGameTick.toLocaleString('zh-CN')}
-                  </span>
-                )}
+                全部镜面
               </button>
-            );
-          })}
-        </div>
+
+              {shards.map(shard => {
+                const hb = hbMap.get(shard);
+                const active = selectedShard === shard;
+                const dotColor = hb?.state === 'down'
+                  ? 'bg-rose-500'
+                  : hb?.state === 'suspect'
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500';
+                return (
+                  <button
+                    key={shard}
+                    type="button"
+                    onClick={() => onSelectShard(active ? 'all' : shard)}
+                    className={cn(
+                      'flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors',
+                      active
+                        ? 'bg-background text-foreground shadow-xs dark:bg-card'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    <span className={cn('size-1.5 rounded-full', dotColor)} />
+                    <span className="font-mono font-medium">{shard}</span>
+                    {hb?.lastGameTick != null && (
+                      <span className="hidden font-mono text-[11px] text-muted-foreground tabular-nums xl:inline">
+                        #{hb.lastGameTick.toLocaleString('zh-CN')}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
       </div>
 
       {/* Right: Link Status + Cmd+K + Refresh + Theme */}

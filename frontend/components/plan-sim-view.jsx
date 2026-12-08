@@ -21,7 +21,8 @@ import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/c
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {api} from '../lib/api.js';
-import {EMPIRE_SHARDS, mergeEmpireShards} from '../lib/empire-map-helpers.js';
+import {mergeEmpireShards, resolveInitialEmpireShard} from '../lib/empire-map-helpers.js';
+import {resolveServerKind} from '../lib/leaderboard-helpers.js';
 import {
   buildTileTagIndex,
   classifyPlanTagTone,
@@ -338,17 +339,28 @@ export function PlanSimView({
   rooms = [],
   shards = [],
   defaultShard = 'shard2',
+  serverConfig = null,
   pendingTarget = null,
   onClearPendingTarget,
 }) {
+  const serverKind = useMemo(
+    () => (serverConfig ? resolveServerKind(serverConfig) : null),
+    [serverConfig],
+  );
   const firstRoom = rooms[0] || null;
-  const [shardInput, setShardInput] = useState(
-    pendingTarget?.shard || firstRoom?.shard || defaultShard || 'shard2',
+  const [shardInput, setShardInput] = useState(() =>
+    resolveInitialEmpireShard({
+      selectedShard: pendingTarget?.shard || firstRoom?.shard,
+      defaultShard: serverConfig?.defaultShard || defaultShard,
+      availableShards: shards,
+      serverKind,
+    }),
   );
   const [roomInput, setRoomInput] = useState(
     pendingTarget?.room || firstRoom?.name || '',
   );
   const [targetProfile, setTargetProfile] = useState(() => {
+    if (serverKind === 'season') return 'season11';
     const sh = pendingTarget?.shard || firstRoom?.shard || defaultShard;
     return sh === 'shardSeason' ? 'season11' : 'official';
   });
@@ -366,9 +378,23 @@ export function PlanSimView({
   const canvasRef = useRef(null);
 
   const shardOptions = useMemo(
-    () => mergeEmpireShards(shards, EMPIRE_SHARDS),
-    [shards],
+    () => mergeEmpireShards(shards, [], {serverKind}),
+    [shards, serverKind],
   );
+
+  useEffect(() => {
+    if (!serverKind) return;
+    if (!shardOptions.includes(shardInput) || (serverKind === 'season' && shardInput !== 'shardSeason')) {
+      const nextShard = resolveInitialEmpireShard({
+        selectedShard: shardInput,
+        defaultShard: serverConfig?.defaultShard || defaultShard,
+        availableShards: shardOptions,
+        serverKind,
+      });
+      setShardInput(nextShard);
+      setTargetProfile(nextShard === 'shardSeason' ? 'season11' : 'official');
+    }
+  }, [serverKind, serverConfig?.defaultShard, defaultShard, shardOptions, shardInput]);
 
   const runSimulation = useCallback(async ({shard, room, target, refresh = false}) => {
     const cleanRoom = String(room || '').trim().toUpperCase();
