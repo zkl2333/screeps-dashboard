@@ -341,6 +341,50 @@ const empireMap = new EmpireMapService({
     },
   }),
   fetchTerrainTile: async () => encodeTerrainToPng(REAL_TERRAIN),
+  fetchViewportStats: async ({roomNames, statName}) => {
+    const stats = {};
+    const users = {
+      [USER_ID]: {_id: USER_ID, username: 'smokeCommander'},
+      enemy1: {_id: 'enemy1', username: 'HostileBot'},
+      reserver1: {_id: 'reserver1', username: 'Jasper_185'},
+    };
+    for (const r of roomNames) {
+      if (r === 'E43N29') {
+        stats[r] = {
+          status: 'normal',
+          own: {user: USER_ID, level: 8},
+          minerals0: {type: 'L', density: 3},
+          isPowerEnabled: true,
+          sign: {user: USER_ID, text: 'Home base E43N29', datetime: new Date(2026, 3, 30).getTime()},
+          [statName]: [{user: USER_ID, value: 145_000}],
+        };
+      } else if (r === 'E44N28') {
+        stats[r] = {
+          status: 'normal',
+          own: {user: USER_ID, level: 7},
+          minerals0: {type: 'K', density: 2},
+          [statName]: [{user: USER_ID, value: 92_000}],
+        };
+      } else if (r === 'E41N29') {
+        stats[r] = {
+          status: 'normal',
+          own: {user: 'enemy1', level: 8},
+          minerals0: {type: 'U', density: 3},
+          sign: {user: 'reserver1', text: 'Signed by Jasper_185', datetime: new Date(2026, 3, 30).getTime()},
+          [statName]: [{user: 'enemy1', value: 118_000}],
+        };
+      } else if (r === 'E43N28') {
+        stats[r] = {
+          status: 'normal',
+          own: {user: 'reserver1', level: 0},
+          minerals0: {type: 'H', density: 2},
+        };
+      } else {
+        stats[r] = {status: 'normal'};
+      }
+    }
+    return {stats, users, statsMax: 145_000};
+  },
   fetchRoomDetail: async ({shard, roomName}) => ({
     roomName,
     shard,
@@ -755,6 +799,20 @@ try {
   await page.locator('[data-toggle-panel-overlay="true"]').click();
   assert.equal(await page.locator('[data-toggle-panel-overlay="true"]').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('[data-empire-layer="roomLabels"]').isDisabled(), false);
+
+  // Verify official display mode selector & hover tooltip card
+  assert.equal(await page.locator('[data-empire-display-mode]').getAttribute('data-empire-display-mode'), 'owner0');
+  await page.locator('[data-empire-display-mode]').click();
+  await page.locator('[data-display-mode-option="minerals0"]').click();
+  assert.equal(await page.locator('[data-empire-display-mode]').getAttribute('data-empire-display-mode'), 'minerals0');
+  await page.locator('[data-empire-display-mode]').click();
+  await page.locator('[data-display-mode-option="owner0"]').click();
+  assert.equal(await page.locator('[data-empire-display-mode]').getAttribute('data-empire-display-mode'), 'owner0');
+
+  await page.waitForTimeout(220);
+  const empireCanvasBox = await page.locator('[data-empire-canvas="true"]').boundingBox();
+  await page.mouse.move(empireCanvasBox.x + empireCanvasBox.width * 0.5, empireCanvasBox.y + empireCanvasBox.height * 0.5, {steps: 4});
+  await page.locator('[data-empire-hover-card="true"]').waitFor({timeout: 5_000});
 
   await page.locator('[data-empire-layer="resources"]').click();
   await page.waitForTimeout(200);

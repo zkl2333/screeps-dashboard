@@ -13,17 +13,26 @@ import {
   classifyRoomKindByName,
   computeEffectiveEmpireLayers,
   computeFitRoomInViewportCamera,
+  computeOfficialBadgeRadius,
   computeParallelLinkOffsets,
   computeRoomBounds,
   computeRoomScreenRect,
   computeVisibleRoomsForLiveStream,
   DEFAULT_EMPIRE_LAYERS,
+  DEFAULT_OFFICIAL_DISPLAY_MODE,
   EMPIRE_MAX_CELL_PX,
+  enumerateVisibleWorldRooms,
+  formatHoverRoomTooltipData,
   formatRoomStoreEnergy,
+  formatSignDate,
   formatWorldX,
   formatWorldY,
+  getDefaultWorldBounds,
   isEmpireLinkVisible,
   mergeEmpireShards,
+  MINERAL_BADGE_META,
+  OFFICIAL_DISPLAY_MODE_MAP,
+  OFFICIAL_DISPLAY_MODES,
   resolveInitialEmpireShard,
   resolveSeamlessZoomFocus,
   SEAMLESS_LIVE_ENTER_CELL_PX,
@@ -396,4 +405,89 @@ test('overlay split helpers keep terrain/liveUnits/mapVisual independent while t
   assert.equal(shouldDrawPanelRoomLabels({layers: DEFAULT_EMPIRE_LAYERS, panelOverlaysEnabled: true}), true);
   assert.equal(shouldDrawPanelRoomLabels({layers: {...DEFAULT_EMPIRE_LAYERS, roomLabels: false}, panelOverlaysEnabled: true}), false);
   assert.equal(shouldDrawPanelRoomLabels({layers: DEFAULT_EMPIRE_LAYERS, panelOverlaysEnabled: false}), false);
+});
+
+test('official display modes, mineral palette, badge radius scaling, hover tooltip, and visible world room enumeration', () => {
+  assert.equal(DEFAULT_OFFICIAL_DISPLAY_MODE, 'owner0');
+  assert.equal(OFFICIAL_DISPLAY_MODES.length, 26);
+  assert.equal(OFFICIAL_DISPLAY_MODE_MAP.none.label, '无');
+  assert.equal(OFFICIAL_DISPLAY_MODE_MAP.owner0.label, '所有者的房间控制等级');
+  assert.equal(OFFICIAL_DISPLAY_MODE_MAP.energyHarvested180.label, '过去24小时能量采集');
+  assert.equal(OFFICIAL_DISPLAY_MODE_MAP.powerProcessed1440.label, '过去7天超能处理');
+
+  for (const m of ['H', 'O', 'U', 'L', 'K', 'Z', 'X']) {
+    assert.ok(MINERAL_BADGE_META[m]?.color);
+  }
+
+  const rRcl1 = computeOfficialBadgeRadius({cellPx: 100, level: 1, isReserved: false});
+  const rRcl8 = computeOfficialBadgeRadius({cellPx: 100, level: 8, isReserved: false});
+  const rReserved = computeOfficialBadgeRadius({cellPx: 100, level: 0, isReserved: true});
+  assert.ok(Math.abs(rRcl1 - 15) < 1e-6);
+  assert.ok(Math.abs(rRcl8 - 25) < 1e-6);
+  assert.ok(Math.abs(rReserved - 8.5) < 1e-6);
+  assert.ok(rReserved < rRcl1 && rRcl1 < rRcl8);
+  assert.equal(computeOfficialBadgeRadius({cellPx: 0, level: 8}), 0);
+
+  const dateText = formatSignDate(new Date(2026, 3, 30, 12, 0, 0).getTime());
+  assert.equal(dateText, '2026/4/30');
+  assert.equal(formatSignDate(null), null);
+
+  const claimedTip = formatHoverRoomTooltipData({
+    roomName: 'E48N33',
+    displayMode: 'energyHarvested180',
+    viewportStat: {
+      status: 'normal',
+      own: {user: 'u1', level: 8, username: '0xDEADFEED'},
+      mineral: {type: 'X'},
+      statValue: 145_200,
+      sign: {user: 'u2', username: 'Jasper_185', text: 'Hello Screeps', datetime: new Date(2026, 3, 30).getTime()},
+    },
+    snapshotRoom: {remoteNetValue: 12.5},
+  });
+  assert.equal(claimedTip.roomName, 'E48N33');
+  assert.equal(claimedTip.headerBadgeText, '8');
+  assert.equal(claimedTip.headerBadgeTone, 'rcl');
+  assert.equal(claimedTip.owner.username, '0xDEADFEED');
+  assert.equal(claimedTip.owner.isReserved, false);
+  assert.equal(claimedTip.mineral.type, 'X');
+  assert.equal(claimedTip.statLine.valueText, '145.2k');
+  assert.equal(claimedTip.sign.username, 'Jasper_185');
+  assert.equal(claimedTip.sign.dateText, '2026/4/30');
+  assert.match(claimedTip.botSummary, /12\.5\/t/);
+
+  const reservedTip = formatHoverRoomTooltipData({
+    roomName: 'E47N33',
+    viewportStat: {status: 'normal', own: {user: 'u2', level: 0, username: 'Jasper_185'}},
+  });
+  assert.equal(reservedTip.headerBadgeText, '已预订');
+  assert.equal(reservedTip.owner.isReserved, true);
+  assert.equal(reservedTip.sign, null);
+
+  const closedTip = formatHoverRoomTooltipData({
+    roomName: 'E60N30',
+    viewportStat: {status: 'closed'},
+  });
+  assert.equal(closedTip.headerBadgeText, '未开放');
+
+  const seasonBounds = getDefaultWorldBounds('shardSeason', null);
+  assert.deepEqual(seasonBounds, {minX: -20, maxX: 19, minY: -20, maxY: 19});
+
+  // Cross E0/W0 and N0/S0 axes + exclude closed room + clamp to worldBounds
+  const visible = enumerateVisibleWorldRooms({
+    pan: {offsetX: 242, offsetY: 226}, // center (wx=0, wy=0) at (242, 226)
+    cellPx: 50,
+    canvasWidth: 442,
+    canvasHeight: 426,
+    rulerLeft: 42,
+    rulerTop: 26,
+    worldBounds: {minX: -1, maxX: 1, minY: -1, maxY: 1},
+    excludedRooms: new Set(['W0N0']),
+    maxRooms: 20,
+  });
+  const visibleNames = visible.map(item => item.roomName);
+  assert.equal(visibleNames.includes('W0N0'), false);
+  assert.equal(visibleNames.includes('E0S0'), true);
+  assert.equal(visibleNames.includes('W0S0'), true);
+  assert.equal(visibleNames.includes('E0N0'), true);
+  assert.equal(visibleNames.length, 8);
 });

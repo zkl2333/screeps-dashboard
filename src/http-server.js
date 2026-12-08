@@ -354,6 +354,21 @@ export function createHttpServer({
         }
       }
 
+      if (path === '/api/empire-map/viewport-stats') {
+        if (method !== 'POST') return sendJson(response, 405, {ok: false, error: 'Method not allowed'}, {Allow: 'POST'});
+        if (!empireMap) return sendJson(response, 503, {ok: false, error: 'Empire map service unavailable'});
+        try {
+          const body = await readJsonBody(request);
+          const payload = body && typeof body === 'object' ? body : {};
+          const shard = payload.shard ?? publicConfig.defaultShard;
+          const rooms = payload.rooms;
+          const statName = payload.statName ?? 'owner0';
+          return sendJson(response, 200, await empireMap.getViewportStats({shard, rooms, statName}));
+        } catch (error) {
+          return sendJson(response, error?.statusCode || 502, {ok: false, error: error.message});
+        }
+      }
+
       if (path === '/api/plan-sim') {
         if (method !== 'GET') return sendJson(response, 405, {ok: false, error: 'Method not allowed'}, {Allow: 'GET'});
         if (!planSim) return sendJson(response, 503, {ok: false, error: 'Planner simulator service unavailable'});

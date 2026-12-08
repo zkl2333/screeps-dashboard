@@ -26,27 +26,46 @@ import {Button} from '@/components/ui/button';
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card';
 import {Checkbox} from '@/components/ui/checkbox';
 import {Input} from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+} from '@/components/ui/select';
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {EmpireMapHoverCard} from '@/components/empire-map-hover-card';
 import {LiveRoomInspector} from '@/components/live-room-inspector';
 import {useLiveRoomStream} from '@/hooks/use-live-room-stream';
 import {api} from '../lib/api.js';
 import {
   classifyRoomKindByName,
+  computeBadgeFallbackColor,
   computeEffectiveEmpireLayers,
   computeFitRoomInViewportCamera,
+  computeOfficialBadgeRadius,
   computeParallelLinkOffsets,
   computeRoomBounds,
   computeRoomScreenRect,
-  computeVisibleRoomsForLiveStream,
   DEFAULT_EMPIRE_LAYERS,
+  DEFAULT_OFFICIAL_DISPLAY_MODE,
   EMPIRE_MAX_CELL_PX,
   EMPIRE_MIN_CELL_PX,
+  enumerateVisibleWorldRooms,
+  formatHoverRoomTooltipData,
+  formatRoomName,
   formatRoomStoreEnergy,
   formatWorldX,
   formatWorldY,
+  getDefaultWorldBounds,
   KIND_LABELS,
   LIVE_MAP_MIN_CELL_PX,
   mergeEmpireShards,
+  MINERAL_BADGE_META,
+  OFFICIAL_DISPLAY_MODE_MAP,
+  OFFICIAL_DISPLAY_MODES,
   resolveInitialEmpireShard,
   resolveSeamlessZoomFocus,
   ROLE_META,
@@ -65,7 +84,9 @@ const LiveRoomStageLayer = lazy(() => import('@/components/live-room-stage-layer
 
 const RULER_LEFT = 42;
 const RULER_TOP = 26;
-const TERRAIN_MAX_CONCURRENCY = 8;
+const TERRAIN_MAX_CONCURRENCY = 6;
+const VIEWPORT_STATS_DEBOUNCE_MS = 150;
+const LIVE_MAP_MAX_ROOMS = 48;
 const DEFAULT_CELL_PX = 42;
 const MIN_CELL_PX = EMPIRE_MIN_CELL_PX;
 const MAX_CELL_PX = EMPIRE_MAX_CELL_PX;
@@ -189,65 +210,248 @@ function drawLiveRoomMap2Overlay(ctx, liveMap, selfUserId, rx, ry, rw, rh) {
   const tileW = Math.max(1, scaleX);
   const tileH = Math.max(1, scaleY);
 
-  const drawTiles = (points, fillStyle, inset = 0) => {
+  const drawPixels = (points, fillStyle, minSize = 1, sizeFactor = 1) => {
     if (!Array.isArray(points) || points.length === 0) return;
     ctx.fillStyle = fillStyle;
-    const w = Math.max(1, tileW - inset * 2);
-    const h = Math.max(1, tileH - inset * 2);
+    const pw = Math.max(minSize, scaleX * sizeFactor);
+    const ph = Math.max(minSize, scaleY * sizeFactor);
+    const offsetX = (scaleX - pw) / 2;
+    const offsetY = (scaleY - ph) / 2;
     for (const pt of points) {
       if (!Array.isArray(pt) || pt.length < 2) continue;
-      ctx.fillRect(rx + pt[0] * scaleX + inset, ry + pt[1] * scaleY + inset, w, h);
+      ctx.fillRect(rx + pt[0] * scaleX + offsetX, ry + pt[1] * scaleY + offsetY, pw, ph);
     }
   };
 
-  const drawCircles = (points, fillStyle, radius, strokeStyle = null) => {
-    if (!Array.isArray(points) || points.length === 0) return;
-    ctx.fillStyle = fillStyle;
-    if (strokeStyle) {
-      ctx.strokeStyle = strokeStyle;
-      ctx.lineWidth = 1;
-    }
-    for (const pt of points) {
-      if (!Array.isArray(pt) || pt.length < 2) continue;
-      const cx = rx + (pt[0] + 0.5) * scaleX;
-      const cy = ry + (pt[1] + 0.5) * scaleY;
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.fill();
-      if (strokeStyle) ctx.stroke();
-    }
-  };
-
-  drawTiles(liveMap.r, 'rgba(186, 196, 208, 0.55)', Math.min(0.45, tileW * 0.2));
-  drawTiles(liveMap.w, 'rgba(148, 163, 184, 0.85)', 0);
-  drawCircles(liveMap.s, '#facc15', Math.max(1.3, scaleX * 0.55));
-  drawCircles(liveMap.m, '#38bdf8', Math.max(1.3, scaleX * 0.55));
-  drawCircles(liveMap.k, '#a855f7', Math.max(1.3, scaleX * 0.55));
-  drawCircles(liveMap.p, '#c084fc', Math.max(1.4, scaleX * 0.6));
-  drawTiles(liveMap.pb, '#fb923c', 0);
+  drawPixels(liveMap.r, 'rgba(118, 120, 124, 0.65)', 1, 0.92);
+  drawPixels(liveMap.w, '#050505', 1, 1);
+  drawPixels(liveMap.s, '#ffeb3b', 1.4, 1.18);
+  drawPixels(liveMap.m, '#d4d4d8', 1.25, 1.05);
+  drawPixels(liveMap.k, '#991b1b', 1.25, 1.1);
+  drawPixels(liveMap.p, '#38bdf8', 1.4, 1.15);
+  drawPixels(liveMap.pb, '#f97316', 1.35, 1.1);
 
   if (Array.isArray(liveMap.c) && liveMap.c.length > 0) {
-    ctx.strokeStyle = '#f8fafc';
-    ctx.lineWidth = 1.2;
-    const r = Math.max(1.5, scaleX * 0.6);
+    const cw = Math.max(1.5, scaleX * 1.15);
+    const ch = Math.max(1.5, scaleY * 1.15);
+    const offX = (scaleX - cw) / 2;
+    const offY = (scaleY - ch) / 2;
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = Math.max(1, Math.min(1.6, scaleX * 0.45));
     for (const pt of liveMap.c) {
       if (!Array.isArray(pt) || pt.length < 2) continue;
-      ctx.beginPath();
-      ctx.arc(rx + (pt[0] + 0.5) * scaleX, ry + (pt[1] + 0.5) * scaleY, r, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.strokeRect(rx + pt[0] * scaleX + offX, ry + pt[1] * scaleY + offY, cw, ch);
     }
   }
 
   const users = liveMap.users;
   if (users && typeof users === 'object') {
-    const unitR = Math.max(1.4, scaleX * 0.58);
     for (const [uid, points] of Object.entries(users)) {
       if (!Array.isArray(points) || points.length === 0) continue;
       const isSelf = Boolean(selfUserId && uid === selfUserId);
       const isNpc = uid === '2' || uid === '3';
-      const fill = isSelf ? '#34d399' : isNpc ? '#f59e0b' : '#fb7185';
-      const stroke = isSelf ? 'rgba(236, 253, 245, 0.9)' : 'rgba(8, 11, 17, 0.85)';
-      drawCircles(points, fill, unitR, stroke);
+      const fill = isSelf ? '#22ff44' : isNpc ? '#f59e0b' : '#ff3b3b';
+      drawPixels(points, fill, 1.25, 1.02);
+    }
+  }
+}
+
+function drawCircularPlayerBadge(ctx, cx, cy, radius, username, badgeEntry, {alpha = 1, haloColor = null} = {}) {
+  if (!Number.isFinite(radius) || radius <= 0.5) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  const ringWidth = Math.max(1.4, Math.min(3, radius * 0.16));
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius + ringWidth * 0.5, 0, Math.PI * 2);
+  ctx.fillStyle = haloColor || 'rgba(0, 0, 0, 0.88)';
+  ctx.fill();
+
+  if (badgeEntry?.status === 'ready' && badgeEntry.img) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+    ctx.drawImage(badgeEntry.img, cx - radius, cy - radius, radius * 2, radius * 2);
+    ctx.restore();
+  } else {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = computeBadgeFallbackColor(username);
+    ctx.fill();
+    if (radius >= 6 && username) {
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `700 ${Math.max(8, Math.round(radius * 0.95))}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(username).slice(0, 1).toUpperCase(), cx, cy + 0.5);
+    }
+  }
+
+  if (haloColor) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius + ringWidth * 0.35, 0, Math.PI * 2);
+    ctx.strokeStyle = haloColor;
+    ctx.lineWidth = Math.max(1.4, ringWidth * 0.85);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawOfficialDisplayLayer(ctx, {
+  roomName,
+  rx,
+  ry,
+  rw,
+  rh,
+  cell,
+  vpStat,
+  snapRoom,
+  displayMode,
+  statsMax,
+  usersMap,
+  getBadge,
+}) {
+  if (displayMode === 'none') return;
+  const status = vpStat?.status || snapRoom?.mapStatus || 'normal';
+  if (status === 'closed' || status === 'out of borders') return;
+
+  const cx = rx + rw / 2;
+  const cy = ry + rh / 2;
+  const modeMeta = OFFICIAL_DISPLAY_MODE_MAP[displayMode];
+
+  const ownerUid = vpStat?.own?.user || null;
+  const ownerUserRecord = ownerUid ? usersMap?.get?.(ownerUid) : null;
+  const ownerUsername = vpStat?.own?.username || ownerUserRecord?.username || (!vpStat?.own ? (snapRoom?.owner || snapRoom?.reservedBy || null) : null);
+  const ownerLevel = vpStat?.own
+    ? Number(vpStat.own.level) || 0
+    : (snapRoom?.rcl > 0 ? snapRoom.rcl : 0);
+  const isReserved = Boolean((vpStat?.own && ownerLevel === 0) || (!vpStat?.own && snapRoom?.reservedBy));
+  const isClaimed = Boolean((vpStat?.own && ownerLevel > 0) || (!vpStat?.own && snapRoom?.owner && ownerLevel > 0));
+
+  if (displayMode === 'owner0') {
+    if (isClaimed && ownerUsername) {
+      const radius = computeOfficialBadgeRadius({cellPx: cell, level: ownerLevel, isReserved: false});
+      drawCircularPlayerBadge(ctx, cx, cy, radius, ownerUsername, getBadge(ownerUsername), {alpha: 1});
+    } else if (isReserved && ownerUsername) {
+      const radius = computeOfficialBadgeRadius({cellPx: cell, level: 0, isReserved: true});
+      drawCircularPlayerBadge(ctx, cx, cy, radius, ownerUsername, getBadge(ownerUsername), {alpha: 0.86});
+    }
+    return;
+  }
+
+  if (displayMode === 'claim0') {
+    const kind = classifyRoomKindByName(roomName);
+    const claimable = vpStat?.stat?.claimable ?? (!isClaimed && !isReserved && kind === 'normal');
+    if (claimable) {
+      ctx.fillStyle = 'rgba(34, 197, 94, 0.22)';
+      ctx.fillRect(rx, ry, rw, rh);
+      if (cell >= 24) {
+        const r = Math.max(3.5, Math.min(9, cell * 0.14));
+        ctx.save();
+        ctx.strokeStyle = 'rgba(74, 222, 128, 0.88)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(74, 222, 128, 0.35)';
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (isClaimed || isReserved) {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
+      ctx.fillRect(rx, ry, rw, rh);
+    } else {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+      ctx.fillRect(rx, ry, rw, rh);
+    }
+    return;
+  }
+
+  if (displayMode === 'minerals0') {
+    const mineralType = vpStat?.mineral?.type || snapRoom?.mineral?.type || null;
+    if (!mineralType) return;
+    const meta = MINERAL_BADGE_META[mineralType] || {type: mineralType, color: '#e2e8f0', bg: 'rgba(15,23,42,0.9)', border: '#94a3b8'};
+    const radius = Math.max(4.5, Math.min(15, cell * 0.21));
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = meta.bg;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.2, radius * 0.18);
+    ctx.strokeStyle = meta.border;
+    ctx.stroke();
+    if (cell >= 16) {
+      ctx.fillStyle = meta.color;
+      ctx.font = `700 ${Math.max(8, Math.round(radius * 1.15))}px ui-monospace, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(meta.type, cx, cy + 0.5);
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (displayMode === 'power0') {
+    if (!vpStat?.isPowerEnabled) return;
+    const radius = Math.max(5, Math.min(16, cell * 0.22));
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(127, 29, 29, 0.92)';
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, radius * 0.2);
+    ctx.strokeStyle = '#ef4444';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.42, 0, Math.PI * 2);
+    ctx.fillStyle = '#fca5a5';
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  if (modeMeta?.kind === 'stat') {
+    const val = vpStat?.statValue;
+    if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return;
+    const denom = statsMax > 0 ? statsMax : val;
+    const ratio = Math.min(1, Math.max(0.18, Math.sqrt(val / Math.max(1, denom))));
+    const radius = Math.max(4, Math.min(cell * 0.28, cell * (0.11 + 0.16 * ratio)));
+    const accent = modeMeta.color || '#facc15';
+
+    const topStatUser = Array.isArray(vpStat.statUsers) && vpStat.statUsers.length > 0
+      ? vpStat.statUsers.slice().sort((a, b) => (b.value || 0) - (a.value || 0))[0]
+      : null;
+    const statUsername = topStatUser?.username || (topStatUser?.user ? usersMap?.get?.(topStatUser.user)?.username : null) || ownerUsername;
+
+    if (statUsername) {
+      drawCircularPlayerBadge(ctx, cx, cy - (cell >= 34 ? 3 : 0), radius, statUsername, getBadge(statUsername), {
+        alpha: 0.96,
+        haloColor: accent,
+      });
+    } else {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy - (cell >= 34 ? 3 : 0), radius, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = accent;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (cell >= 30) {
+      const label = formatRoomStoreEnergy(val);
+      ctx.save();
+      ctx.font = `700 ${Math.max(8, Math.min(11, Math.round(cell * 0.19)))}px ui-monospace, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const labelY = Math.min(ry + rh - 6, cy + radius + 6);
+      drawOutlinedText(ctx, label, cx, labelY, accent, rw - 4);
+      ctx.restore();
     }
   }
 }
@@ -310,6 +514,9 @@ export function EmpireMapView({
 
   const [panelOverlaysEnabled, setPanelOverlaysEnabled] = useState(true);
   const [layers, setLayers] = useState(() => ({...DEFAULT_EMPIRE_LAYERS}));
+  const [displayMode, setDisplayMode] = useState(DEFAULT_OFFICIAL_DISPLAY_MODE);
+  const [hoverState, setHoverState] = useState(null);
+  const [viewportStatsVersion, setViewportStatsVersion] = useState(0);
 
   const [cellPxDisplay, setCellPxDisplay] = useState(DEFAULT_CELL_PX);
   const [liveStreamStatus, setLiveStreamStatus] = useState({
@@ -354,6 +561,8 @@ export function EmpireMapView({
   roomDetailsRef.current = roomDetailsMap;
   const layersRef = useRef(layers);
   layersRef.current = layers;
+  const displayModeRef = useRef(displayMode);
+  displayModeRef.current = displayMode;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const liveFocusRoomRef = useRef(liveFocusRoom);
@@ -383,6 +592,14 @@ export function EmpireMapView({
   const detailReqIdRef = useRef(0);
   const fittedShardRef = useRef(null);
   const lastSnapshotShardRef = useRef(null);
+
+  const viewportStatsCacheRef = useRef(new Map());
+  const viewportStatsMaxRef = useRef(new Map());
+  const viewportUsersRef = useRef(new Map());
+  const viewportStatsInflightRef = useRef(new Set());
+  const viewportStatsDebounceRef = useRef(null);
+  const badgeCacheRef = useRef(new Map());
+  const visibleWindowRef = useRef(null);
 
   const drawRef = useRef(null);
 
@@ -562,6 +779,143 @@ export function EmpireMapView({
     });
   }, []);
 
+  const getOrLoadBadge = useCallback((username) => {
+    if (!username || typeof Image === 'undefined') return null;
+    const hit = badgeCacheRef.current.get(username);
+    if (hit) return hit;
+
+    const entry = {status: 'loading', img: null};
+    badgeCacheRef.current.set(username, entry);
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      badgeCacheRef.current.set(username, {status: 'ready', img});
+      scheduleLiveCanvasDraw();
+    };
+    img.onerror = () => {
+      badgeCacheRef.current.set(username, {status: 'error', img: null});
+    };
+    img.src = `/api/live/badge?username=${encodeURIComponent(username)}`;
+    return entry;
+  }, [scheduleLiveCanvasDraw]);
+
+  const syncViewportStats = useCallback(({immediate = false} = {}) => {
+    if (viewportStatsDebounceRef.current) {
+      clearTimeout(viewportStatsDebounceRef.current);
+      viewportStatsDebounceRef.current = null;
+    }
+
+    const shard = activeShardRef.current;
+    const vp = viewportRef.current;
+    if (pausedRef.current || !shard || !vp || vp.clientWidth <= RULER_LEFT || vp.clientHeight <= RULER_TOP) {
+      return;
+    }
+
+    const mode = displayModeRef.current;
+    const statName = mode === 'none' ? 'owner0' : mode;
+
+    const run = async () => {
+      viewportStatsDebounceRef.current = null;
+      if (pausedRef.current || activeShardRef.current !== shard) return;
+      const curVp = viewportRef.current;
+      if (!curVp || curVp.clientWidth <= RULER_LEFT || curVp.clientHeight <= RULER_TOP) return;
+
+      const view = viewRef.current;
+      const worldBounds = getDefaultWorldBounds(shard, snapshotRef.current?.meta?.bounds);
+      const visibleList = enumerateVisibleWorldRooms({
+        pan: view,
+        cellPx: view.cellPx,
+        canvasWidth: curVp.clientWidth,
+        canvasHeight: curVp.clientHeight,
+        rulerLeft: RULER_LEFT,
+        rulerTop: RULER_TOP,
+        worldBounds,
+        maxRooms: view.cellPx < 16 ? 120 : 200,
+      });
+      if (visibleList.length === 0) return;
+
+      const bucketKey = `${shard}:${statName}`;
+      let bucket = viewportStatsCacheRef.current.get(bucketKey);
+      if (!bucket) {
+        bucket = new Map();
+        viewportStatsCacheRef.current.set(bucketKey, bucket);
+      }
+
+      const missingRooms = [];
+      for (const item of visibleList) {
+        if (bucket.has(item.roomName)) continue;
+        const inflightKey = `${bucketKey}:${item.roomName}`;
+        if (viewportStatsInflightRef.current.has(inflightKey)) continue;
+        missingRooms.push(item.roomName);
+      }
+      if (missingRooms.length === 0) return;
+
+      const batch = missingRooms.slice(0, 200);
+      for (const r of batch) {
+        viewportStatsInflightRef.current.add(`${bucketKey}:${r}`);
+      }
+
+      try {
+        const res = await api('/api/empire-map/viewport-stats', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({shard, rooms: batch, statName}),
+        });
+        if (!res?.ok) return;
+
+        let usersMap = viewportUsersRef.current.get(shard);
+        if (!usersMap) {
+          usersMap = new Map();
+          viewportUsersRef.current.set(shard, usersMap);
+        }
+        if (res.users && typeof res.users === 'object') {
+          for (const [uid, info] of Object.entries(res.users)) {
+            if (!info || typeof info !== 'object') continue;
+            usersMap.set(uid, info);
+          }
+        }
+
+        if (typeof res.statsMax === 'number' && Number.isFinite(res.statsMax) && res.statsMax > 0) {
+          const prevMax = viewportStatsMaxRef.current.get(bucketKey) || 0;
+          viewportStatsMaxRef.current.set(bucketKey, Math.max(prevMax, res.statsMax));
+        }
+
+        const ownerKey = `${shard}:owner0`;
+        let ownerBucket = viewportStatsCacheRef.current.get(ownerKey);
+        if (!ownerBucket) {
+          ownerBucket = new Map();
+          viewportStatsCacheRef.current.set(ownerKey, ownerBucket);
+        }
+
+        if (res.rooms && typeof res.rooms === 'object') {
+          for (const [roomName, entry] of Object.entries(res.rooms)) {
+            bucket.set(roomName, entry);
+            if (statName !== 'owner0' && !ownerBucket.has(roomName)) {
+              ownerBucket.set(roomName, entry);
+            }
+          }
+        }
+
+        setViewportStatsVersion(v => v + 1);
+        scheduleLiveCanvasDraw();
+      } catch {
+        // 静默忽略单次视口统计拉取异常，避免干扰平移缩放。
+      } finally {
+        for (const r of batch) {
+          viewportStatsInflightRef.current.delete(`${bucketKey}:${r}`);
+        }
+      }
+    };
+
+    if (immediate) {
+      void run();
+    } else {
+      viewportStatsDebounceRef.current = setTimeout(() => {
+        void run();
+      }, VIEWPORT_STATS_DEBOUNCE_MS);
+    }
+  }, [scheduleLiveCanvasDraw]);
+
   const closeLiveStream = useCallback((nextMode = 'idle') => {
     if (liveDebounceTimerRef.current) {
       clearTimeout(liveDebounceTimerRef.current);
@@ -599,22 +953,33 @@ export function EmpireMapView({
     const shard = activeShardRef.current;
     const snap = snapshotRef.current;
     const vp = viewportRef.current;
-    if (!shard || !snap || !vp || vp.clientWidth <= RULER_LEFT || vp.clientHeight <= RULER_TOP) {
+    if (!shard || !vp || vp.clientWidth <= RULER_LEFT || vp.clientHeight <= RULER_TOP) {
       closeLiveStream('idle');
       return;
     }
 
-    const bounds = snap.meta?.bounds || computeRoomBounds(Object.values(snap.rooms || {}));
-    const rooms = computeVisibleRoomsForLiveStream({
-      bounds,
+    const worldBounds = getDefaultWorldBounds(shard, snap?.meta?.bounds);
+    const ownerBucket = viewportStatsCacheRef.current.get(`${shard}:owner0`);
+    const excludedRooms = new Set();
+    if (ownerBucket) {
+      for (const [rName, statEntry] of ownerBucket.entries()) {
+        if (statEntry?.status === 'closed' || statEntry?.status === 'out of borders') {
+          excludedRooms.add(rName);
+        }
+      }
+    }
+
+    const rooms = enumerateVisibleWorldRooms({
       pan: view,
       cellPx: view.cellPx,
       canvasWidth: vp.clientWidth,
       canvasHeight: vp.clientHeight,
       rulerLeft: RULER_LEFT,
       rulerTop: RULER_TOP,
-      maxRooms: 25,
-    });
+      worldBounds,
+      excludedRooms,
+      maxRooms: LIVE_MAP_MAX_ROOMS,
+    }).map(item => item.roomName);
     if (rooms.length === 0) {
       closeLiveStream('idle');
       return;
@@ -785,7 +1150,8 @@ export function EmpireMapView({
     syncDatasetCamera(viewRef.current, null);
     drawRef.current?.();
     syncLiveSubscription();
-  }, [applyFocusRoomTransition, syncDatasetCamera, syncLiveSubscription]);
+    syncViewportStats({immediate: true});
+  }, [applyFocusRoomTransition, syncDatasetCamera, syncLiveSubscription, syncViewportStats]);
 
   const fitToOwnedCluster = useCallback((snap) => {
     const targetSnap = snap ?? snapshotRef.current;
@@ -830,6 +1196,7 @@ export function EmpireMapView({
     drawRef.current?.();
     stageControllerRef.current?.syncCamera(fit);
     syncLiveSubscription();
+    setHoverState(null);
   }, [applyFocusRoomTransition, syncDatasetCamera, syncLiveSubscription]);
 
   const exitLiveFocusRoom = useCallback(() => {
@@ -860,7 +1227,8 @@ export function EmpireMapView({
     syncDatasetCamera(viewRef.current, null);
     drawRef.current?.();
     syncLiveSubscription();
-  }, [applyFocusRoomTransition, syncDatasetCamera, syncLiveSubscription]);
+    syncViewportStats();
+  }, [applyFocusRoomTransition, syncDatasetCamera, syncLiveSubscription, syncViewportStats]);
 
   const loadSnapshot = useCallback(async (shardName, forceRefresh = false) => {
     if (!shardName) return;
@@ -980,11 +1348,19 @@ export function EmpireMapView({
   }, [exitLiveFocusRoom]);
 
   const pumpTerrainQueue = useCallback(() => {
+    const win = visibleWindowRef.current;
     while (terrainActiveRef.current < TERRAIN_MAX_CONCURRENCY && terrainQueueRef.current.length > 0) {
       const job = terrainQueueRef.current.shift();
       terrainQueuedRef.current.delete(job.key);
       if (job.shard !== activeShardRef.current) continue;
       if (terrainTilesRef.current.has(job.key)) continue;
+      if (
+        win
+        && win.shard === job.shard
+        && (job.wx < win.minVisWx || job.wx > win.maxVisWx || job.wy < win.minVisWy || job.wy > win.maxVisWy)
+      ) {
+        continue;
+      }
 
       terrainTilesRef.current.set(job.key, {status: 'loading', img: null});
       terrainActiveRef.current++;
@@ -998,7 +1374,7 @@ export function EmpireMapView({
         pumpTerrainQueue();
       };
       img.onerror = () => {
-        terrainTilesRef.current.set(job.key, {status: 'error', img: null});
+        terrainTilesRef.current.set(job.key, {status: 'empty', img: null});
         terrainActiveRef.current = Math.max(0, terrainActiveRef.current - 1);
         pumpTerrainQueue();
       };
@@ -1079,7 +1455,8 @@ export function EmpireMapView({
     }
     drawRef.current?.();
     syncLiveSubscription();
-  }, [snapshot, evaluateSeamlessFocus, syncDatasetCamera, syncLiveSubscription]);
+    syncViewportStats({immediate: true});
+  }, [snapshot, evaluateSeamlessFocus, syncDatasetCamera, syncLiveSubscription, syncViewportStats]);
 
   const zoomAt = useCallback((factor, pivotX, pivotY, {throttleDisplay = false} = {}) => {
     const vp = viewportRef.current;
@@ -1117,7 +1494,8 @@ export function EmpireMapView({
     drawRef.current?.();
     stageControllerRef.current?.syncCamera(nextView);
     syncLiveSubscription();
-  }, [evaluateSeamlessFocus, scheduleCellPxDisplay, syncDatasetCamera, syncLiveSubscription]);
+    syncViewportStats();
+  }, [evaluateSeamlessFocus, scheduleCellPxDisplay, syncDatasetCamera, syncLiveSubscription, syncViewportStats]);
 
   const drawCanvas = useCallback((pulsePhase = 0) => {
     const canvas = canvasRef.current;
@@ -1142,7 +1520,7 @@ export function EmpireMapView({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.fillStyle = '#080b11';
+    ctx.fillStyle = '#07080a';
     ctx.fillRect(0, 0, width, height);
 
     const view = viewRef.current;
@@ -1152,15 +1530,16 @@ export function EmpireMapView({
     const minVisWy = Math.floor((RULER_TOP - view.offsetY) / cell) - 1;
     const maxVisWy = Math.ceil((height - view.offsetY) / cell) + 1;
     const focusRoom = liveFocusRoomRef.current;
+    visibleWindowRef.current = {shard: activeShard, minVisWx, maxVisWx, minVisWy, maxVisWy};
 
     ctx.save();
     ctx.beginPath();
     ctx.rect(RULER_LEFT, RULER_TOP, Math.max(0, width - RULER_LEFT), Math.max(0, height - RULER_TOP));
     ctx.clip();
 
-    // 1. Grid lines
-    if (cell >= 12) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+    // 1. Subtle Grid lines (seamless continent)
+    if (cell >= 18) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.03)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       for (let wx = minVisWx; wx <= maxVisWx; wx++) {
@@ -1177,8 +1556,8 @@ export function EmpireMapView({
     }
 
     // 0-axis divider
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     if (view.offsetX >= RULER_LEFT && view.offsetX <= width) {
       ctx.moveTo(view.offsetX, RULER_TOP);
@@ -1199,180 +1578,239 @@ export function EmpireMapView({
         .filter(r => r.role !== 'owned' && typeof r.expansionScore === 'number' && r.expansionScore > 0)
         .map(r => r.expansionScore),
     );
-    const pad = cell >= 220 ? 0 : cell >= 24 ? 1.5 : 0.6;
+    const pad = 0;
 
-    // 2. Room tiles & overlays (including seamless neighbor rooms around 1:1 focus room!)
-    for (const room of Object.values(rooms)) {
-      if (room.wx < minVisWx || room.wx > maxVisWx || room.wy < minVisWy || room.wy > maxVisWy) continue;
+    const currentDisplayMode = displayModeRef.current;
+    const statBucketKey = `${activeShard}:${currentDisplayMode === 'none' ? 'owner0' : currentDisplayMode}`;
+    const currentStatBucket = viewportStatsCacheRef.current.get(statBucketKey) || null;
+    const ownerBucket = viewportStatsCacheRef.current.get(`${activeShard}:owner0`) || null;
+    const statsMax = viewportStatsMaxRef.current.get(statBucketKey) || 0;
+    const usersMap = viewportUsersRef.current.get(activeShard) || null;
 
-      if (shouldSkipEmpireRoom({room, layers, panelOverlaysEnabled})) continue;
+    const worldBounds = getDefaultWorldBounds(activeShard, snapshot?.meta?.bounds);
+    const clampMinWx = Math.max(minVisWx, worldBounds.minX);
+    const clampMaxWx = Math.min(maxVisWx, worldBounds.maxX);
+    const clampMinWy = Math.max(minVisWy, worldBounds.minY);
+    const clampMaxWy = Math.min(maxVisWy, worldBounds.maxY);
 
-      const sx = view.offsetX + room.wx * cell;
-      const sy = view.offsetY + room.wy * cell;
-      const rx = sx + pad;
-      const ry = sy + pad;
-      const rw = Math.max(1, cell - pad * 2);
-      const rh = Math.max(1, cell - pad * 2);
+    const centerWx = (RULER_LEFT + (width - RULER_LEFT) / 2 - view.offsetX) / cell;
+    const centerWy = (RULER_TOP + (height - RULER_TOP) / 2 - view.offsetY) / cell;
+    const missingTerrainJobs = [];
+    const nowTime = Date.now();
 
-      let roleStyle = ROLE_META[room.role] || ROLE_META.neutral;
-      if (!effectiveLayers.owned && room.role === 'owned') {
-        roleStyle = ROLE_META.neutral;
-      }
-      if (!effectiveLayers.remotes && (room.role === 'remote-active' || room.role === 'remote-draining' || room.role === 'remote-retired')) {
-        roleStyle = ROLE_META.neutral;
-      }
+    // 2. All visible world rooms rendered seamlessly (0px gap)
+    for (let wx = clampMinWx; wx <= clampMaxWx; wx++) {
+      for (let wy = clampMinWy; wy <= clampMaxWy; wy++) {
+        const room = roomByCoord.get(`${wx},${wy}`) || null;
+        const roomName = room?.roomName || formatRoomName(wx, wy);
+        const skipPanel = room ? shouldSkipEmpireRoom({room, layers, panelOverlaysEnabled}) : true;
 
-      const tileKey = `${activeShard}/${room.roomName}`;
-      const detail = roomDetailsMap.get(tileKey) || null;
-      let terrainDrawn = false;
+        const sx = view.offsetX + wx * cell;
+        const sy = view.offsetY + wy * cell;
+        const rx = sx + pad;
+        const ry = sy + pad;
+        const rw = Math.max(1, cell - pad * 2);
+        const rh = Math.max(1, cell - pad * 2);
 
-      if (effectiveLayers.terrain) {
-        let drawable = null;
-        const tileEntry = terrainTilesRef.current.get(tileKey);
-        if (tileEntry?.status === 'ready' && tileEntry.img) {
-          drawable = tileEntry.img;
-        } else if (detail && isValidTerrainString(detail.terrain)) {
-          let off = offscreenTerrainRef.current.get(tileKey);
-          if (!off) {
-            off = document.createElement('canvas');
-            off.width = 50;
-            off.height = 50;
-            const octx = off.getContext('2d');
-            const imgData = octx.createImageData(50, 50);
-            for (let i = 0; i < 2500; i++) {
-              const mask = decodeTerrainMask(detail.terrain.charCodeAt(i));
-              const p = i * 4;
-              if (mask === 1) {
-                imgData.data[p] = 0x11; imgData.data[p + 1] = 0x15; imgData.data[p + 2] = 0x1e;
-              } else if (mask === 2) {
-                imgData.data[p] = 0x15; imgData.data[p + 1] = 0x29; imgData.data[p + 2] = 0x20;
-              } else {
-                imgData.data[p] = 0x23; imgData.data[p + 1] = 0x29; imgData.data[p + 2] = 0x35;
+        let roleStyle = room ? (ROLE_META[room.role] || ROLE_META.neutral) : ROLE_META.neutral;
+        if (room && !effectiveLayers.owned && room.role === 'owned') {
+          roleStyle = ROLE_META.neutral;
+        }
+        if (room && !effectiveLayers.remotes && (room.role === 'remote-active' || room.role === 'remote-draining' || room.role === 'remote-retired')) {
+          roleStyle = ROLE_META.neutral;
+        }
+
+        const tileKey = `${activeShard}/${roomName}`;
+        const detail = roomDetailsMap.get(tileKey) || null;
+        const vpStat = currentStatBucket?.get(roomName) || ownerBucket?.get(roomName) || null;
+        const isClosedRoom = vpStat?.status === 'closed' || vpStat?.status === 'out of borders';
+        let terrainDrawn = false;
+
+        if (effectiveLayers.terrain) {
+          let drawable = null;
+          const tileEntry = terrainTilesRef.current.get(tileKey);
+          if (tileEntry?.status === 'ready' && tileEntry.img) {
+            drawable = tileEntry.img;
+          } else if (detail && isValidTerrainString(detail.terrain)) {
+            let off = offscreenTerrainRef.current.get(tileKey);
+            if (!off) {
+              off = document.createElement('canvas');
+              off.width = 50;
+              off.height = 50;
+              const octx = off.getContext('2d');
+              const imgData = octx.createImageData(50, 50);
+              for (let i = 0; i < 2500; i++) {
+                const mask = decodeTerrainMask(detail.terrain.charCodeAt(i));
+                const p = i * 4;
+                if (mask === 1) {
+                  imgData.data[p] = 0x00; imgData.data[p + 1] = 0x00; imgData.data[p + 2] = 0x00;
+                } else if (mask === 2) {
+                  imgData.data[p] = 0x23; imgData.data[p + 1] = 0x29; imgData.data[p + 2] = 0x17;
+                } else {
+                  imgData.data[p] = 0x2b; imgData.data[p + 1] = 0x2b; imgData.data[p + 2] = 0x2b;
+                }
+                imgData.data[p + 3] = 255;
               }
-              imgData.data[p + 3] = 255;
+              octx.putImageData(imgData, 0, 0);
+              offscreenTerrainRef.current.set(tileKey, off);
             }
-            octx.putImageData(imgData, 0, 0);
-            offscreenTerrainRef.current.set(tileKey, off);
+            drawable = off;
           }
-          drawable = off;
+
+          if (!tileEntry && !terrainQueuedRef.current.has(tileKey)) {
+            const dx = wx + 0.5 - centerWx;
+            const dy = wy + 0.5 - centerWy;
+            missingTerrainJobs.push({
+              shard: activeShard,
+              roomName,
+              wx,
+              wy,
+              key: tileKey,
+              distSq: dx * dx + dy * dy,
+            });
+          }
+
+          if (drawable) {
+            ctx.save();
+            ctx.imageSmoothingEnabled = cell < 50;
+            ctx.drawImage(drawable, rx, ry, rw, rh);
+            ctx.restore();
+            terrainDrawn = true;
+          }
         }
 
-        if (!tileEntry && !terrainQueuedRef.current.has(tileKey)) {
-          terrainQueuedRef.current.add(tileKey);
-          terrainQueueRef.current.push({shard: activeShard, roomName: room.roomName, key: tileKey});
+        if (!terrainDrawn) {
+          ctx.fillStyle = showPanel && room && !skipPanel ? roleStyle.fill : '#111317';
+          ctx.fillRect(rx, ry, rw, rh);
         }
 
-        if (drawable) {
+        if (isClosedRoom) {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+          ctx.fillRect(rx, ry, rw, rh);
+        } else if (
+          (vpStat?.novice && Number(vpStat.novice) > nowTime)
+          || (vpStat?.respawnArea && Number(vpStat.respawnArea) > nowTime)
+        ) {
           ctx.save();
-          ctx.imageSmoothingEnabled = cell < 50;
-          ctx.drawImage(drawable, rx, ry, rw, rh);
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 3]);
+          ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
           ctx.restore();
-          if (showPanel) {
+        }
+
+        if (showPanel && room && !skipPanel) {
+          if (terrainDrawn) {
             ctx.fillStyle = roleStyle.tint;
             ctx.fillRect(rx, ry, rw, rh);
           }
-          terrainDrawn = true;
-        }
-      }
-
-      if (!terrainDrawn) {
-        ctx.fillStyle = showPanel ? roleStyle.fill : '#161b24';
-        ctx.fillRect(rx, ry, rw, rh);
-      }
-
-      if (effectiveLayers.expand && room.role !== 'owned' && typeof room.expansionScore === 'number' && room.expansionScore > 0) {
-        const maxAlpha = terrainDrawn ? 0.34 : 0.56;
-        const intensity = Math.max(0.12, Math.min(maxAlpha, (room.expansionScore / maxExpandScore) * maxAlpha));
-        ctx.fillStyle = `rgba(74, 222, 128, ${intensity.toFixed(2)})`;
-        ctx.fillRect(rx, ry, rw, rh);
-      }
-
-      const isFocusRoom = focusRoom === room.roomName;
-      const skipFocusStaticOverlay = isFocusRoom && liveRenderModeRef.current === 'webgl';
-
-      // Live roomMap2 overlay or static micro buildings on zoom (skip inside active 1:1 WebGL focus room)
-      if (!skipFocusStaticOverlay) {
-        const liveMap = effectiveLayers.liveUnits && cell >= LIVE_MAP_MIN_CELL_PX
-          ? liveMapDataRef.current.get(tileKey)
-          : null;
-        if (liveMap) {
-          drawLiveRoomMap2Overlay(ctx, liveMap, selfUserIdRef.current, rx, ry, rw, rh);
-        } else if (showPanel && cell >= 24 && detail?.objects?.length) {
-          drawMicroBuildings(ctx, detail, rx, ry, rw, rh);
-        }
-
-        // Border
-        if (showPanel) {
-          ctx.strokeStyle = roleStyle.stroke;
-          ctx.lineWidth = room.role === 'owned' && effectiveLayers.owned ? 2.2 : 1;
-        } else {
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
-          ctx.lineWidth = 1;
-        }
-        ctx.strokeRect(rx, ry, rw, rh);
-
-        if (effectiveLayers.expand && room.isExpansionTarget) {
-          ctx.strokeStyle = '#4ade80';
-          ctx.lineWidth = 2.4;
-          ctx.strokeRect(rx + 1.5, ry + 1.5, Math.max(1, rw - 3), Math.max(1, rh - 3));
-        }
-
-        // Combat alert pulse marker
-        if (effectiveLayers.combat && (room.remoteUnderAttack || (room.enemySquads?.length > 0) || room.hasInvaderCore || room.isRouteGarrison)) {
-          const isDanger = Boolean(room.remoteUnderAttack || room.enemySquads?.length || room.hasInvaderCore);
-          const dotX = sx + cell - pad - 6;
-          const dotY = sy + pad + 6;
-          const r = Math.max(3, Math.min(6, cell * 0.13));
-          if (isDanger) {
-            const pulseR = r + 3 + Math.sin(pulsePhase) * 2.5;
-            ctx.strokeStyle = 'rgba(244, 63, 94, 0.75)';
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.arc(dotX, dotY, pulseR, 0, Math.PI * 2);
-            ctx.stroke();
+          if (effectiveLayers.expand && room.role !== 'owned' && typeof room.expansionScore === 'number' && room.expansionScore > 0) {
+            const maxAlpha = terrainDrawn ? 0.28 : 0.45;
+            const intensity = Math.max(0.1, Math.min(maxAlpha, (room.expansionScore / maxExpandScore) * maxAlpha));
+            ctx.fillStyle = `rgba(74, 222, 128, ${intensity.toFixed(2)})`;
+            ctx.fillRect(rx, ry, rw, rh);
           }
-          ctx.fillStyle = isDanger ? '#f43f5e' : '#facc15';
-          ctx.beginPath();
-          ctx.arc(dotX, dotY, r, 0, Math.PI * 2);
-          ctx.fill();
         }
 
-        // Highway resources badge
-        if (effectiveLayers.resources && (room.powerBank || room.deposit)) {
-          const r = Math.max(3, Math.min(5.5, cell * 0.12));
-          ctx.fillStyle = '#fb923c';
-          ctx.beginPath();
-          ctx.arc(sx + pad + r + 2, sy + cell - pad - r - 2, r, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
+        const isFocusRoom = focusRoom === roomName;
+        const skipFocusStaticOverlay = isFocusRoom && liveRenderModeRef.current === 'webgl';
 
-    // Even if a neighbor room is outside snapshot.rooms (e.g. unexplored border room), draw live roomMap2 if cached
-    if (layers.liveUnits && cell >= LIVE_MAP_MIN_CELL_PX) {
-      for (let wx = minVisWx; wx <= maxVisWx; wx++) {
-        for (let wy = minVisWy; wy <= maxVisWy; wy++) {
-          if (rooms && roomByCoord.has(`${wx},${wy}`)) continue;
-          const xName = formatWorldX(wx);
-          const yName = formatWorldY(wy);
-          const rName = `${xName}${yName}`;
-          const liveMap = liveMapDataRef.current.get(`${activeShard}/${rName}`);
+        if (!skipFocusStaticOverlay) {
+          const liveMap = !isClosedRoom && effectiveLayers.liveUnits && cell >= LIVE_MAP_MIN_CELL_PX
+            ? liveMapDataRef.current.get(tileKey)
+            : null;
           if (liveMap) {
-            drawLiveRoomMap2Overlay(
-              ctx,
-              liveMap,
-              selfUserIdRef.current,
-              view.offsetX + wx * cell,
-              view.offsetY + wy * cell,
-              cell,
-              cell,
-            );
+            drawLiveRoomMap2Overlay(ctx, liveMap, selfUserIdRef.current, rx, ry, rw, rh);
+          } else if (showPanel && room && !skipPanel && cell >= 24 && detail?.objects?.length) {
+            drawMicroBuildings(ctx, detail, rx, ry, rw, rh);
+          }
+
+          drawOfficialDisplayLayer(ctx, {
+            roomName,
+            rx,
+            ry,
+            rw,
+            rh,
+            cell,
+            vpStat,
+            snapRoom: room,
+            displayMode: currentDisplayMode,
+            statsMax,
+            usersMap,
+            getBadge: getOrLoadBadge,
+          });
+
+          if (showPanel && room && !skipPanel) {
+            ctx.strokeStyle = roleStyle.stroke;
+            ctx.lineWidth = room.role === 'owned' && effectiveLayers.owned ? 2 : 1;
+            ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
+
+            if (effectiveLayers.expand && room.isExpansionTarget) {
+              ctx.strokeStyle = '#4ade80';
+              ctx.lineWidth = 2.2;
+              ctx.strokeRect(rx + 1.5, ry + 1.5, Math.max(1, rw - 3), Math.max(1, rh - 3));
+            }
+
+            if (effectiveLayers.combat && (room.remoteUnderAttack || (room.enemySquads?.length > 0) || room.hasInvaderCore || room.isRouteGarrison)) {
+              const isDanger = Boolean(room.remoteUnderAttack || room.enemySquads?.length || room.hasInvaderCore);
+              const dotX = sx + cell - 6;
+              const dotY = sy + 6;
+              const r = Math.max(3, Math.min(6, cell * 0.13));
+              if (isDanger) {
+                const pulseR = r + 3 + Math.sin(pulsePhase) * 2.5;
+                ctx.strokeStyle = 'rgba(244, 63, 94, 0.75)';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.arc(dotX, dotY, pulseR, 0, Math.PI * 2);
+                ctx.stroke();
+              }
+              ctx.fillStyle = isDanger ? '#f43f5e' : '#facc15';
+              ctx.beginPath();
+              ctx.arc(dotX, dotY, r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            if (effectiveLayers.resources && (room.powerBank || room.deposit)) {
+              const r = Math.max(3, Math.min(5.5, cell * 0.12));
+              ctx.fillStyle = '#fb923c';
+              ctx.beginPath();
+              ctx.arc(sx + r + 2, sy + cell - r - 2, r, 0, Math.PI * 2);
+              ctx.fill();
+            }
           }
         }
       }
     }
 
     if (layers.terrain) {
+      if (terrainQueueRef.current.length > 0) {
+        const kept = [];
+        const keptKeys = new Set();
+        for (const item of terrainQueueRef.current) {
+          if (
+            item.shard === activeShard
+            && item.wx >= clampMinWx
+            && item.wx <= clampMaxWx
+            && item.wy >= clampMinWy
+            && item.wy <= clampMaxWy
+          ) {
+            kept.push(item);
+            keptKeys.add(item.key);
+          }
+        }
+        terrainQueueRef.current = kept;
+        terrainQueuedRef.current = keptKeys;
+      }
+      if (missingTerrainJobs.length > 0) {
+        missingTerrainJobs.sort((a, b) => a.distSq - b.distSq);
+        const cap = Math.max(0, 240 - terrainQueueRef.current.length);
+        for (const job of missingTerrainJobs.slice(0, cap)) {
+          if (!terrainQueuedRef.current.has(job.key)) {
+            terrainQueuedRef.current.add(job.key);
+            terrainQueueRef.current.push(job);
+          }
+        }
+      }
       pumpTerrainQueue();
     }
 
@@ -1404,7 +1842,7 @@ export function EmpireMapView({
       }
     }
 
-    // 4. Room labels (skip center label on active 1:1 focus room; controlled by panelOverlaysEnabled & layers.roomLabels)
+    // 4. Room labels (offset to top/bottom edges when center displays an official badge)
     if (shouldDrawPanelRoomLabels({layers, panelOverlaysEnabled: showPanel})) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1415,18 +1853,21 @@ export function EmpireMapView({
         const sy = view.offsetY + room.wy * cell;
         const cx = sx + cell / 2;
         const cy = sy + cell / 2;
+        const vpStat = currentStatBucket?.get(room.roomName) || ownerBucket?.get(room.roomName) || null;
+        const hasCenterBadge = currentDisplayMode === 'owner0' && Boolean(vpStat?.own || room.owner || room.reservedBy);
 
         if (cell < 36) {
           if ((room.role === 'owned' && effectiveLayers.owned) || (room.isExpansionTarget && effectiveLayers.expand)) {
             ctx.font = '700 11px ui-monospace, monospace';
             const tw = ctx.measureText(room.roomName).width + 8;
+            const labelY = hasCenterBadge ? sy + 9 : cy;
             ctx.fillStyle = 'rgba(8, 11, 17, 0.88)';
-            ctx.fillRect(cx - tw / 2, cy - 8, tw, 16);
+            ctx.fillRect(cx - tw / 2, labelY - 8, tw, 16);
             ctx.strokeStyle = room.role === 'owned' ? 'rgba(52, 211, 153, 0.75)' : 'rgba(250, 204, 21, 0.75)';
             ctx.lineWidth = 1;
-            ctx.strokeRect(cx - tw / 2 + 0.5, cy - 7.5, tw - 1, 15);
+            ctx.strokeRect(cx - tw / 2 + 0.5, labelY - 7.5, tw - 1, 15);
             ctx.fillStyle = room.role === 'owned' ? '#34d399' : '#facc15';
-            ctx.fillText(room.roomName, cx, cy);
+            ctx.fillText(room.roomName, cx, labelY);
           }
         } else {
           const fontSize = Math.max(9, Math.min(12, Math.floor(cell * 0.21)));
@@ -1448,7 +1889,15 @@ export function EmpireMapView({
             subColor = '#fb923c';
           }
 
-          if (sub && cell >= 42) {
+          if (hasCenterBadge) {
+            const topY = sy + Math.max(8, fontSize * 0.75 + 2);
+            drawOutlinedText(ctx, room.roomName, cx, topY, '#f8fafc', maxW);
+            if (sub && cell >= 42) {
+              const botY = sy + cell - Math.max(7, fontSize * 0.7 + 2);
+              ctx.font = `600 ${Math.max(8, fontSize - 1)}px ui-monospace, monospace`;
+              drawOutlinedText(ctx, sub, cx, botY, subColor, maxW);
+            }
+          } else if (sub && cell >= 42) {
             drawOutlinedText(ctx, room.roomName, cx, cy - fontSize * 0.55, '#f8fafc', maxW);
             ctx.font = `600 ${Math.max(8, fontSize - 1)}px ui-monospace, monospace`;
             drawOutlinedText(ctx, sub, cx, cy + fontSize * 0.62, subColor, maxW);
@@ -1541,7 +1990,7 @@ export function EmpireMapView({
     }
     ctx.fillStyle = '#64748b';
     ctx.fillText('坐标', RULER_LEFT / 2, RULER_TOP / 2);
-  }, [snapshot, layers, panelOverlaysEnabled, activeShard, roomDetailsMap, selectedRoom, roomByCoord, pumpTerrainQueue]);
+  }, [snapshot, layers, panelOverlaysEnabled, displayMode, activeShard, roomDetailsMap, selectedRoom, roomByCoord, pumpTerrainQueue, getOrLoadBadge]);
 
   drawRef.current = drawCanvas;
 
@@ -1549,6 +1998,12 @@ export function EmpireMapView({
     drawCanvas(0);
     syncDatasetCamera(viewRef.current, liveFocusRoomRef.current);
   }, [drawCanvas, syncDatasetCamera]);
+
+  useEffect(() => {
+    if (!configReady || paused) return;
+    syncViewportStats({immediate: true});
+    drawRef.current?.();
+  }, [configReady, paused, activeShard, displayMode, syncViewportStats]);
 
   // Pulse animation when combat layer is enabled and attacked rooms exist
   useEffect(() => {
@@ -1573,10 +2028,11 @@ export function EmpireMapView({
       drawRef.current?.();
       stageControllerRef.current?.syncCamera(viewRef.current);
       syncLiveSubscription();
+      syncViewportStats();
     });
     ro.observe(vp);
     return () => ro.disconnect();
-  }, [syncLiveSubscription]);
+  }, [syncLiveSubscription, syncViewportStats]);
 
   useEffect(() => {
     if (paused) {
@@ -1606,6 +2062,10 @@ export function EmpireMapView({
     if (focusSwitchTimerRef.current) {
       clearTimeout(focusSwitchTimerRef.current);
       focusSwitchTimerRef.current = null;
+    }
+    if (viewportStatsDebounceRef.current) {
+      clearTimeout(viewportStatsDebounceRef.current);
+      viewportStatsDebounceRef.current = null;
     }
     closeLiveStream('idle');
   }, [closeLiveStream]);
@@ -1683,6 +2143,39 @@ export function EmpireMapView({
   const zoomPercent = Math.round((cellPxDisplay / DEFAULT_CELL_PX) * 100);
   const summary = snapshot?.summary || {};
   const liveConnBadge = LIVE_CONNECTION_BADGE[liveConnStatus] || LIVE_CONNECTION_BADGE.connecting;
+  const activeDisplayModeMeta = OFFICIAL_DISPLAY_MODE_MAP[displayMode] || OFFICIAL_DISPLAY_MODE_MAP.owner0;
+  const basicDisplayModes = useMemo(() => OFFICIAL_DISPLAY_MODES.filter(m => m.group === 'basic'), []);
+  const statDisplayModes = useMemo(() => OFFICIAL_DISPLAY_MODES.filter(m => m.group === 'stats'), []);
+
+  const selectedViewportStat = useMemo(() => {
+    if (!selectedRoom) return null;
+    const bucketKey = `${activeShard}:${displayMode === 'none' ? 'owner0' : displayMode}`;
+    return (
+      viewportStatsCacheRef.current.get(bucketKey)?.get(selectedRoom)
+      || viewportStatsCacheRef.current.get(`${activeShard}:owner0`)?.get(selectedRoom)
+      || null
+    );
+  }, [selectedRoom, activeShard, displayMode, viewportStatsVersion]);
+
+  const hoverTooltipData = useMemo(() => {
+    if (liveFocusRoom || !hoverState?.roomName) return null;
+    const rName = hoverState.roomName;
+    const bucketKey = `${activeShard}:${displayMode === 'none' ? 'owner0' : displayMode}`;
+    const vpStat = viewportStatsCacheRef.current.get(bucketKey)?.get(rName)
+      || viewportStatsCacheRef.current.get(`${activeShard}:owner0`)?.get(rName)
+      || null;
+    const snapRoom = snapshot?.rooms?.[rName] || null;
+    const detail = roomDetailsMap.get(`${activeShard}/${rName}`) || null;
+    const usersMap = viewportUsersRef.current.get(activeShard) || null;
+    return formatHoverRoomTooltipData({
+      roomName: rName,
+      viewportStat: vpStat,
+      snapshotRoom: snapRoom,
+      roomDetail: detail,
+      displayMode,
+      usersMap,
+    });
+  }, [liveFocusRoom, hoverState?.roomName, activeShard, displayMode, snapshot, roomDetailsMap, viewportStatsVersion]);
 
   return (
     <div
@@ -1758,7 +2251,7 @@ export function EmpireMapView({
                 </Badge>
               ) : cellPxDisplay < LIVE_MAP_MIN_CELL_PX ? (
                 <Badge variant="outline" className="h-6 px-1.5 text-[11px]" data-empire-live-status="zoom_out">
-                  36px+ 实时
+                  {LIVE_MAP_MIN_CELL_PX}px+ 实时
                 </Badge>
               ) : liveStreamStatus.connected ? (
                 <Badge
@@ -1798,6 +2291,42 @@ export function EmpireMapView({
             </div>
 
             <div className="flex flex-wrap items-center gap-1">
+              <Select
+                value={displayMode}
+                onValueChange={nextMode => {
+                  setDisplayMode(nextMode);
+                  scheduleLiveCanvasDraw();
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  data-empire-display-mode={displayMode}
+                  className="h-7 max-w-[235px] gap-1.5 bg-background/80 px-2 text-xs"
+                >
+                  <span className="text-muted-foreground">显示:</span>
+                  <span className="truncate font-medium text-foreground">{activeDisplayModeMeta.label}</span>
+                </SelectTrigger>
+                <SelectContent className="max-h-80 w-64">
+                  <SelectGroup>
+                    <SelectLabel>官方基础视图</SelectLabel>
+                    {basicDisplayModes.map(mode => (
+                      <SelectItem key={mode.id} value={mode.id} data-display-mode-option={mode.id}>
+                        {mode.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                  <SelectSeparator />
+                  <SelectGroup>
+                    <SelectLabel>周期统计热力</SelectLabel>
+                    {statDisplayModes.map(mode => (
+                      <SelectItem key={mode.id} value={mode.id} data-display-mode-option={mode.id}>
+                        {mode.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+
               <Button
                 type="button"
                 variant={layers.mapVisual ? 'secondary' : 'outline'}
@@ -2026,9 +2555,10 @@ export function EmpireMapView({
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div
           ref={viewportRef}
-          className="relative min-h-[380px] select-none overflow-hidden rounded-xl border border-border bg-[#080b11] lg:min-h-0"
+          className="relative min-h-[380px] select-none overflow-hidden rounded-xl border border-border bg-[#07080a] lg:min-h-0"
           onMouseDown={e => {
             if (e.button !== 0) return;
+            setHoverState(null);
             dragRef.current = {
               active: true,
               moved: false,
@@ -2069,18 +2599,32 @@ export function EmpireMapView({
                   hoveredRoomRef.current = null;
                   scheduleLiveCanvasDraw();
                 }
+                setHoverState(null);
                 return;
               }
             } else if (hoveredTileRef.current) {
               hoveredTileRef.current = null;
               stageControllerRef.current?.setHoveredTile(null);
             }
+            const vp = viewportRef.current;
+            const vpRect = vp ? vp.getBoundingClientRect() : null;
             const r = getRoomAtPointer(e.clientX, e.clientY);
             const nextName = r?.roomName || null;
             if (nextName !== hoveredRoomRef.current) {
               hoveredRoomRef.current = nextName;
               updateFooterStatus();
               scheduleLiveCanvasDraw();
+            }
+            if (nextName && vpRect && !liveFocusRoomRef.current) {
+              setHoverState({
+                roomName: nextName,
+                x: e.clientX - vpRect.left,
+                y: e.clientY - vpRect.top,
+                width: vpRect.width,
+                height: vpRect.height,
+              });
+            } else {
+              setHoverState(prev => (prev ? null : prev));
             }
           }}
           onMouseUp={e => {
@@ -2089,6 +2633,7 @@ export function EmpireMapView({
             if (wasDrag) {
               evaluateSeamlessFocus(viewRef.current, {debounceSwitch: false});
               syncLiveSubscription();
+              syncViewportStats();
               return;
             }
             if (liveFocusRoomRef.current) {
@@ -2106,6 +2651,7 @@ export function EmpireMapView({
           }}
           onMouseLeave={() => {
             dragRef.current.active = false;
+            setHoverState(null);
             let needDraw = false;
             if (hoveredRoomRef.current) {
               hoveredRoomRef.current = null;
@@ -2230,6 +2776,14 @@ export function EmpireMapView({
           >
             {formatCanvasFooterText({focusRoom: liveFocusRoom, hoveredTile: null, hoveredRoom: null, roomObj: null})}
           </div>
+
+          {!liveFocusRoom && hoverState && hoverTooltipData && (
+            <EmpireMapHoverCard
+              data={hoverTooltipData}
+              pointer={{x: hoverState.x, y: hoverState.y}}
+              viewportSize={{width: hoverState.width, height: hoverState.height}}
+            />
+          )}
         </div>
 
         {/* Compact Right Tool & Detail / Live Inspector Panel */}
@@ -2387,23 +2941,37 @@ export function EmpireMapView({
                       ) : (
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-border bg-muted/25 p-2.5 text-[11px]">
                           <div className="flex justify-between gap-1">
-                            <span className="text-muted-foreground">类型</span>
-                            <span className="font-mono text-foreground">
-                              {KIND_LABELS[classifyRoomKindByName(selectedRoom)] || '常规房'}
+                            <span className="text-muted-foreground">所有者</span>
+                            <span className="truncate font-mono text-foreground">
+                              {selectedViewportStat?.own?.username || (selectedViewportStat?.own ? selectedViewportStat.own.user : '无主')}
                             </span>
                           </div>
                           <div className="flex justify-between gap-1">
-                            <span className="text-muted-foreground">快照</span>
-                            <span className="font-mono text-muted-foreground">未在快照内</span>
+                            <span className="text-muted-foreground">等级/类型</span>
+                            <span className="font-mono text-foreground tabular-nums">
+                              {selectedViewportStat?.own?.level > 0
+                                ? `RCL ${selectedViewportStat.own.level}`
+                                : selectedViewportStat?.own
+                                  ? '已预订'
+                                  : (KIND_LABELS[classifyRoomKindByName(selectedRoom)] || '常规房')}
+                            </span>
                           </div>
                           <div className="flex justify-between gap-1">
                             <span className="text-muted-foreground">矿物</span>
-                            <span className="font-mono text-foreground">{selectedDetail?.stats?.mineralType || '—'}</span>
+                            <span className="font-mono text-foreground">
+                              {selectedViewportStat?.mineral?.type || selectedDetail?.stats?.mineralType || '—'}
+                            </span>
                           </div>
                           <div className="flex justify-between gap-1">
-                            <span className="text-muted-foreground">详情</span>
+                            <span className="text-muted-foreground">状态</span>
                             <span className="font-mono text-foreground">
-                              {detailLoading ? '读取中…' : selectedDetail ? '已同步' : '待拉取'}
+                              {selectedViewportStat?.status
+                                ? (STATUS_LABELS[selectedViewportStat.status] || selectedViewportStat.status)
+                                : detailLoading
+                                  ? '读取中…'
+                                  : selectedDetail
+                                    ? '已同步'
+                                    : '正常'}
                             </span>
                           </div>
                         </div>
@@ -2487,6 +3055,45 @@ export function EmpireMapView({
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3 px-3.5">
+                  {/* Group 0: Official Display Mode */}
+                  <div className="space-y-1.5" data-layer-group="official-display">
+                    <div className="text-[11px] font-medium text-muted-foreground">官方显示模式</div>
+                    <Select
+                      value={displayMode}
+                      onValueChange={nextMode => {
+                        setDisplayMode(nextMode);
+                        scheduleLiveCanvasDraw();
+                      }}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        data-empire-panel-display-mode={displayMode}
+                        className="h-7 w-full justify-between px-2.5 text-[11px]"
+                      >
+                        <span className="truncate font-medium text-foreground">{activeDisplayModeMeta.label}</span>
+                      </SelectTrigger>
+                      <SelectContent className="max-h-80 w-64">
+                        <SelectGroup>
+                          <SelectLabel>官方基础视图</SelectLabel>
+                          {basicDisplayModes.map(mode => (
+                            <SelectItem key={mode.id} value={mode.id}>
+                              {mode.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                        <SelectSeparator />
+                        <SelectGroup>
+                          <SelectLabel>周期统计热力</SelectLabel>
+                          {statDisplayModes.map(mode => (
+                            <SelectItem key={mode.id} value={mode.id}>
+                              {mode.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
                   {/* Group 1: Base Map */}
                   <div className="space-y-1.5" data-layer-group="base">
                     <div className="text-[11px] font-medium text-muted-foreground">基础底图</div>

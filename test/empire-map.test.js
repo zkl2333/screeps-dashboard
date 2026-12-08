@@ -4,8 +4,8 @@ import {gzipSync} from 'node:zlib';
 import {createHttpServer} from '../src/http-server.js';
 import {SnapshotStore} from '../src/snapshot-store.js';
 import {EmpireMapService} from '../src/empire-map/service.js';
-import {encodeTerrainToPng} from '../src/empire-map/terrain-png.js';
-import {fetchEmpireMapRaw} from '../src/empire-map/fetcher.js';
+import {encodeTerrainToPng, TERRAIN_PALETTE} from '../src/empire-map/terrain-png.js';
+import {fetchEmpireMapRaw, fetchTerrainTilePng, fetchViewportMapStats} from '../src/empire-map/fetcher.js';
 
 async function withEmpireServer(empireMap, handler) {
   const server = createHttpServer({
@@ -275,4 +275,245 @@ test('fetchEmpireMapRaw routes shardSeason to /season/api, decodes gz memory, an
       }),
     err => !err.message.includes('secret-abc-123') && err.message.includes('***'),
   );
+});
+
+test('TERRAIN_PALETTE uses official dark Screeps colors and missing terrain yields 404', async () => {
+  assert.deepEqual(TERRAIN_PALETTE.wall, [0x00, 0x00, 0x00]);
+  assert.deepEqual(TERRAIN_PALETTE.plain, [0x2b, 0x2b, 0x2b]);
+  assert.deepEqual(TERRAIN_PALETTE.swamp, [0x23, 0x29, 0x17]);
+
+  await assert.rejects(
+    () =>
+      fetchTerrainTilePng({
+        shard: 'shardSeason',
+        roomName: 'E99N99',
+        serverUrl: 'https://screeps.com',
+        fetchImpl: async () => new Response(JSON.stringify({ok: 1, terrain: []}), {status: 200}),
+      }),
+    err => err.statusCode === 404,
+  );
+});
+
+test('POST /api/empire-map/viewport-stats validates params, merges partial cache hits, deduplicates inflight, and normalizes stats', async () => {
+  let nowMs = 5_000_000;
+  const upstreamCalls = [];
+  let releaseGate = null;
+  let pendingGate = null;
+
+  const empireMap = new EmpireMapService({
+    defaultShard: 'shard2',
+    now: () => nowMs,
+    fetchViewportStats: async ({shard, roomNames, statName}) => {
+      upstreamCalls.push({shard, roomNames: [...roomNames], statName});
+      if (pendingGate) await pendingGate;
+
+      const stats = {};
+      const users = {
+        u1: {_id: 'u1', username: 'Alice', badge: {type: 1}},
+        u2: {_id: 'u2', username: 'Bob', badge: {type: 2}},
+      };
+
+      for (const r of roomNames) {
+        if (statName === 'owner0') {
+          if (r === 'E1N1') {
+            stats[r] = {
+              status: 'normal',
+              own: {user: 'u1', level: 8},
+              sign: {user: 'u2', text: 'Signed by Bob', time: 100, datetime: 1_777_507_200_000},
+              minerals0: {type: 'L', density: 3},
+            };
+          } else if (r === 'E2N1') {
+            stats[r] = {status: 'normal', own: {user: 'u2', level: 0}};
+          } else if (r === 'E3N1') {
+            stats[r] = {status: 'closed'};
+          } else {
+            stats[r] = {status: 'normal'};
+          }
+        } else if (statName === 'energyHarvested180') {
+          if (r === 'E1N1') {
+            stats[r] = {
+              status: 'normal',
+              own: {user: 'u1', level: 8},
+              energyHarvested180: [{user: 'u1', value: 120_000}, {user: 'u2', value: 5_000}],
+            };
+          } else if (r === 'E4N1') {
+            stats[r] = {
+              status: 'normal',
+              own: {user: 'u2', level: 6},
+              energyHarvested180: {user: 'u2', value: 80_000},
+            };
+          } else {
+            stats[r] = {status: 'normal'};
+          }
+        }
+      }
+
+      return {stats, users, statsMax: statName === 'energyHarvested180' ? 125_000 : 0};
+    },
+  });
+
+  await withEmpireServer(empireMap, async base => {
+    // 405 & 400 validation guards
+    const getRes = await fetch(`${base}/api/empire-map/viewport-stats`);
+    assert.equal(getRes.status, 405);
+    assert.equal(getRes.headers.get('allow'), 'POST');
+
+    const badShard = await fetch(`${base}/api/empire-map/viewport-stats`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({shard: 'shard99', rooms: ['E1N1']}),
+    });
+    assert.equal(badShard.status, 400);
+
+    const badStat = await fetch(`${base}/api/empire-map/viewport-stats`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({shard: 'shard2', rooms: ['E1N1'], statName: 'badStat'}),
+    });
+    assert.equal(badStat.status, 400);
+
+    const badRooms = await fetch(`${base}/api/empire-map/viewport-stats`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({shard: 'shard2', rooms: 'E1N1'}),
+    });
+    assert.equal(badRooms.status, 400);
+
+    // Empty rooms returns empty immediately without hitting upstream
+    const emptyRes = await (await fetch(`${base}/api/empire-map/viewport-stats`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({shard: 'shard2', rooms: ['bad-room']}),
+    })).json();
+    assert.equal(emptyRes.ok, true);
+    assert.deepEqual(emptyRes.rooms, {});
+    assert.equal(upstreamCalls.length, 0);
+
+    // Initial owner0 fetch for E1N1, E2N1
+    const res1 = await (await fetch(`${base}/api/empire-map/viewport-stats`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({shard: 'shard2', rooms: ['e1n1', 'E2N1', 'E1N1'], statName: 'owner0'}),
+    })).json();
+    assert.equal(res1.ok, true);
+    assert.equal(res1.fetchedCount, 2);
+    assert.equal(res1.cachedCount, 0);
+    assert.equal(upstreamCalls.length, 1);
+    assert.deepEqual(upstreamCalls[0].roomNames, ['E1N1', 'E2N1']);
+    assert.equal(res1.rooms.E1N1.own.level, 8);
+    assert.equal(res1.rooms.E1N1.own.username, 'Alice');
+    assert.equal(res1.rooms.E1N1.sign.username, 'Bob');
+    assert.equal(res1.rooms.E1N1.sign.text, 'Signed by Bob');
+    assert.equal(res1.rooms.E1N1.mineral.type, 'L');
+    assert.equal(res1.rooms.E2N1.own.level, 0);
+    assert.equal(res1.users.u1.username, 'Alice');
+    assert.equal(res1.users.u2.username, 'Bob');
+
+    // Partial cache hit: request E1N1, E2N1, E3N1 -> only E3N1 fetched
+    nowMs += 60_000;
+    const res2 = await (await fetch(`${base}/api/empire-map/viewport-stats`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({shard: 'shard2', rooms: ['E1N1', 'E2N1', 'E3N1'], statName: 'owner0'}),
+    })).json();
+    assert.equal(res2.cachedCount, 2);
+    assert.equal(res2.fetchedCount, 1);
+    assert.equal(upstreamCalls.length, 2);
+    assert.deepEqual(upstreamCalls[1].roomNames, ['E3N1']);
+    assert.equal(res2.rooms.E3N1.status, 'closed');
+
+    // Concurrent inflight dedup on overlapping room E4N1
+    pendingGate = new Promise(resolve => {
+      releaseGate = resolve;
+    });
+    const pA = fetch(`${base}/api/empire-map/viewport-stats`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({shard: 'shard2', rooms: ['E1N1', 'E4N1'], statName: 'energyHarvested180'}),
+    }).then(r => r.json());
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const pB = fetch(`${base}/api/empire-map/viewport-stats`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({shard: 'shard2', rooms: ['E4N1'], statName: 'energyHarvested180'}),
+    }).then(r => r.json());
+    releaseGate();
+    pendingGate = null;
+    const [rA, rB] = await Promise.all([pA, pB]);
+    assert.equal(upstreamCalls.length, 3);
+    assert.equal(rA.rooms.E1N1.statValue, 125_000);
+    assert.equal(rA.rooms.E1N1.statUsers.length, 2);
+    assert.equal(rA.rooms.E1N1.mineral.type, 'L');
+    assert.equal(rA.rooms.E4N1.statValue, 80_000);
+    assert.equal(rB.rooms.E4N1.statValue, 80_000);
+    assert.equal(rA.statsMax, 125_000);
+
+    // Owner0 warmed for E4N1 without another upstream request
+    const rOwner4 = await (await fetch(`${base}/api/empire-map/viewport-stats`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({shard: 'shard2', rooms: ['E4N1'], statName: 'owner0'}),
+    })).json();
+    assert.equal(upstreamCalls.length, 3);
+    assert.equal(rOwner4.rooms.E4N1.own.level, 6);
+
+    // 5-minute TTL expiry triggers fresh fetch
+    nowMs += 5 * 60 * 1000 + 1;
+    const rExpired = await (await fetch(`${base}/api/empire-map/viewport-stats`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({shard: 'shard2', rooms: ['E1N1'], statName: 'owner0'}),
+    })).json();
+    assert.equal(rExpired.cachedCount, 0);
+    assert.equal(rExpired.fetchedCount, 1);
+    assert.equal(upstreamCalls.length, 4);
+  });
+});
+
+test('fetchViewportMapStats falls back from power0 to owner0 when upstream rejects power0', async () => {
+  const calls = [];
+  const res = await fetchViewportMapStats({
+    shard: 'shard2',
+    roomNames: ['E1N1'],
+    statName: 'power0',
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push(body.statName);
+      if (body.statName === 'power0') {
+        return new Response(JSON.stringify({error: 'invalid statName'}), {status: 400});
+      }
+      return new Response(JSON.stringify({
+        ok: 1,
+        stats: {E1N1: {status: 'normal', isPowerEnabled: true, own: {user: 'u1', level: 8}}},
+        users: {u1: {username: 'Alice'}},
+      }), {status: 200});
+    },
+  });
+  assert.deepEqual(calls, ['power0', 'owner0']);
+  assert.equal(res.stats.E1N1.isPowerEnabled, true);
+});
+
+test('getViewportStats cleans inflight map on upstream error without unhandled rejection', async () => {
+  let attempt = 0;
+  const empireMap = new EmpireMapService({
+    defaultShard: 'shard2',
+    fetchViewportStats: async () => {
+      attempt++;
+      if (attempt === 1) {
+        const err = new Error('upstream 401');
+        err.statusCode = 401;
+        throw err;
+      }
+      return {stats: {E1N1: {status: 'normal'}}, users: {}, statsMax: 0};
+    },
+  });
+
+  await assert.rejects(
+    () => empireMap.getViewportStats({shard: 'shard2', rooms: ['E1N1'], statName: 'owner0'}),
+    /upstream 401/,
+  );
+  assert.equal(empireMap.viewportStatsInflight.size, 0);
+
+  const ok = await empireMap.getViewportStats({shard: 'shard2', rooms: ['E1N1'], statName: 'owner0'});
+  assert.equal(ok.rooms.E1N1.status, 'normal');
 });

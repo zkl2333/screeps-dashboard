@@ -5,16 +5,16 @@ export const SEASON_EMPIRE_SHARDS = ['shardSeason'];
 export const EMPIRE_SHARDS = ['shard2', 'shard3', 'shardX', 'shardSeason', 'shard0', 'shard1'];
 
 export const ROLE_META = Object.freeze({
-  owned: {label: '己方主房', fill: '#163f2a', tint: 'rgba(16, 185, 129, 0.24)', stroke: '#34d399', text: '#a7f3d0'},
-  'remote-active': {label: '活跃外矿', fill: '#123348', tint: 'rgba(56, 189, 248, 0.22)', stroke: '#38bdf8', text: '#bae6fd'},
-  'remote-draining': {label: '收缩外矿', fill: '#403412', tint: 'rgba(250, 204, 21, 0.24)', stroke: '#facc15', text: '#fef08a'},
-  'remote-retired': {label: '退避外矿', fill: '#3a2415', tint: 'rgba(217, 119, 6, 0.24)', stroke: '#f59e0b', text: '#fed7aa'},
-  ally: {label: '盟友主房', fill: '#133d3b', tint: 'rgba(45, 212, 191, 0.22)', stroke: '#2dd4bf', text: '#99f6e4'},
-  hostile: {label: '敌占房间', fill: '#471c22', tint: 'rgba(244, 63, 94, 0.30)', stroke: '#fb7185', text: '#fecdd3'},
-  'reserved-other': {label: '他人预订', fill: '#38202d', tint: 'rgba(244, 114, 182, 0.24)', stroke: '#f472b6', text: '#fbcfe8'},
-  sk: {label: '守卫巢穴', fill: '#272033', tint: 'rgba(139, 92, 246, 0.22)', stroke: '#8b5cf6', text: '#ddd6fe'},
-  highway: {label: '过道房间', fill: '#171b22', tint: 'rgba(30, 41, 59, 0.22)', stroke: '#334155', text: '#94a3b8'},
-  neutral: {label: '中立房间', fill: '#1c212b', tint: 'rgba(30, 35, 44, 0.20)', stroke: '#475569', text: '#cbd5e1'},
+  owned: {label: '己方主房', fill: '#163f2a', tint: 'rgba(16, 185, 129, 0.14)', stroke: '#34d399', text: '#a7f3d0'},
+  'remote-active': {label: '活跃外矿', fill: '#123348', tint: 'rgba(56, 189, 248, 0.13)', stroke: '#38bdf8', text: '#bae6fd'},
+  'remote-draining': {label: '收缩外矿', fill: '#403412', tint: 'rgba(250, 204, 21, 0.14)', stroke: '#facc15', text: '#fef08a'},
+  'remote-retired': {label: '退避外矿', fill: '#3a2415', tint: 'rgba(217, 119, 6, 0.14)', stroke: '#f59e0b', text: '#fed7aa'},
+  ally: {label: '盟友主房', fill: '#133d3b', tint: 'rgba(45, 212, 191, 0.13)', stroke: '#2dd4bf', text: '#99f6e4'},
+  hostile: {label: '敌占房间', fill: '#471c22', tint: 'rgba(244, 63, 94, 0.17)', stroke: '#fb7185', text: '#fecdd3'},
+  'reserved-other': {label: '他人预订', fill: '#38202d', tint: 'rgba(244, 114, 182, 0.14)', stroke: '#f472b6', text: '#fbcfe8'},
+  sk: {label: '守卫巢穴', fill: '#272033', tint: 'rgba(139, 92, 246, 0.12)', stroke: '#8b5cf6', text: '#ddd6fe'},
+  highway: {label: '过道房间', fill: '#171b22', tint: 'rgba(30, 41, 59, 0.12)', stroke: '#334155', text: '#94a3b8'},
+  neutral: {label: '中立房间', fill: '#1c212b', tint: 'rgba(30, 35, 44, 0.10)', stroke: '#475569', text: '#cbd5e1'},
 });
 
 export const KIND_LABELS = Object.freeze({
@@ -32,12 +32,296 @@ export const STATUS_LABELS = Object.freeze({
   unknown: '未知',
 });
 
-export const LIVE_MAP_MIN_CELL_PX = 36;
+export const LIVE_MAP_MIN_CELL_PX = 28;
 export const EMPIRE_MIN_CELL_PX = 10;
 export const EMPIRE_MAX_CELL_PX = 2500;
 export const SEAMLESS_LIVE_ENTER_CELL_PX = 260;
 export const SEAMLESS_LIVE_EXIT_CELL_PX = 220;
 export const SEAMLESS_SWITCH_MARGIN_RATIO = 0.15;
+export const DEFAULT_OFFICIAL_DISPLAY_MODE = 'owner0';
+
+export const OFFICIAL_DISPLAY_MODES = Object.freeze([
+  {id: 'none', label: '无', group: 'basic', kind: 'none'},
+  {id: 'owner0', label: '所有者的房间控制等级', group: 'basic', kind: 'owner'},
+  {id: 'claim0', label: '是否可被占领', group: 'basic', kind: 'claim'},
+  {id: 'minerals0', label: '矿物类型', group: 'basic', kind: 'mineral'},
+  {id: 'power0', label: '超能启用状态', group: 'basic', kind: 'power'},
+  {id: 'energyControl8', label: '过去1小时控制点数增长', group: 'stats', kind: 'stat', color: '#38bdf8'},
+  {id: 'energyControl180', label: '过去24小时控制点数增长', group: 'stats', kind: 'stat', color: '#38bdf8'},
+  {id: 'energyControl1440', label: '过去7天控制点数增长', group: 'stats', kind: 'stat', color: '#38bdf8'},
+  {id: 'energyHarvested8', label: '过去1小时能量采集', group: 'stats', kind: 'stat', color: '#facc15'},
+  {id: 'energyHarvested180', label: '过去24小时能量采集', group: 'stats', kind: 'stat', color: '#facc15'},
+  {id: 'energyHarvested1440', label: '过去7天能量采集', group: 'stats', kind: 'stat', color: '#facc15'},
+  {id: 'energyConstruction8', label: '过去1小时建造消耗能量', group: 'stats', kind: 'stat', color: '#4ade80'},
+  {id: 'energyConstruction180', label: '过去24小时建造消耗能量', group: 'stats', kind: 'stat', color: '#4ade80'},
+  {id: 'energyConstruction1440', label: '过去7天建造消耗能量', group: 'stats', kind: 'stat', color: '#4ade80'},
+  {id: 'energyCreeps8', label: '过去1小时孵化消耗能量', group: 'stats', kind: 'stat', color: '#fb923c'},
+  {id: 'energyCreeps180', label: '过去24小时孵化消耗能量', group: 'stats', kind: 'stat', color: '#fb923c'},
+  {id: 'energyCreeps1440', label: '过去7天孵化消耗能量', group: 'stats', kind: 'stat', color: '#fb923c'},
+  {id: 'creepsProduced8', label: '过去1小时 creep 产出', group: 'stats', kind: 'stat', color: '#a78bfa'},
+  {id: 'creepsProduced180', label: '过去24小时 creep 产出', group: 'stats', kind: 'stat', color: '#a78bfa'},
+  {id: 'creepsProduced1440', label: '过去7天 creep 产出', group: 'stats', kind: 'stat', color: '#a78bfa'},
+  {id: 'creepsLost8', label: '过去1小时 creep 损失', group: 'stats', kind: 'stat', color: '#f43f5e'},
+  {id: 'creepsLost180', label: '过去24小时 creep 损失', group: 'stats', kind: 'stat', color: '#f43f5e'},
+  {id: 'creepsLost1440', label: '过去7天 creep 损失', group: 'stats', kind: 'stat', color: '#f43f5e'},
+  {id: 'powerProcessed8', label: '过去1小时超能处理', group: 'stats', kind: 'stat', color: '#ef4444'},
+  {id: 'powerProcessed180', label: '过去24小时超能处理', group: 'stats', kind: 'stat', color: '#ef4444'},
+  {id: 'powerProcessed1440', label: '过去7天超能处理', group: 'stats', kind: 'stat', color: '#ef4444'},
+]);
+
+export const OFFICIAL_DISPLAY_MODE_MAP = Object.freeze(
+  Object.fromEntries(OFFICIAL_DISPLAY_MODES.map(mode => [mode.id, mode])),
+);
+
+export const MINERAL_BADGE_META = Object.freeze({
+  H: {type: 'H', label: '氢', color: '#cbd5e1', bg: 'rgba(30, 41, 59, 0.9)', border: '#94a3b8'},
+  O: {type: 'O', label: '氧', color: '#f8fafc', bg: 'rgba(30, 41, 59, 0.9)', border: '#e2e8f0'},
+  U: {type: 'U', label: '铀', color: '#38bdf8', bg: 'rgba(12, 35, 56, 0.9)', border: '#38bdf8'},
+  L: {type: 'L', label: '铼', color: '#34d399', bg: 'rgba(11, 41, 32, 0.9)', border: '#34d399'},
+  K: {type: 'K', label: '钾', color: '#c084fc', bg: 'rgba(38, 19, 58, 0.9)', border: '#c084fc'},
+  Z: {type: 'Z', label: '锌', color: '#facc15', bg: 'rgba(45, 37, 9, 0.9)', border: '#facc15'},
+  X: {type: 'X', label: '催化剂', color: '#f43f5e', bg: 'rgba(56, 15, 24, 0.9)', border: '#f43f5e'},
+});
+
+export function getDefaultWorldBounds(shard, snapshotBounds = null) {
+  const isSeason = shard === 'shardSeason';
+  const baseMin = isSeason ? -20 : -60;
+  const baseMax = isSeason ? 19 : 60;
+  return {
+    minX: Number.isFinite(snapshotBounds?.minX) ? Math.min(baseMin, Math.floor(snapshotBounds.minX)) : baseMin,
+    maxX: Number.isFinite(snapshotBounds?.maxX) ? Math.max(baseMax, Math.floor(snapshotBounds.maxX)) : baseMax,
+    minY: Number.isFinite(snapshotBounds?.minY) ? Math.min(baseMin, Math.floor(snapshotBounds.minY)) : baseMin,
+    maxY: Number.isFinite(snapshotBounds?.maxY) ? Math.max(baseMax, Math.floor(snapshotBounds.maxY)) : baseMax,
+  };
+}
+
+export function enumerateVisibleWorldRooms({
+  pan = {offsetX: 0, offsetY: 0},
+  cellPx = 0,
+  canvasWidth = 0,
+  canvasHeight = 0,
+  rulerLeft = 42,
+  rulerTop = 26,
+  worldBounds = null,
+  excludedRooms = null,
+  maxRooms = 200,
+} = {}) {
+  if (!Number.isFinite(cellPx) || cellPx <= 0) return [];
+  if (!Number.isFinite(canvasWidth) || !Number.isFinite(canvasHeight)) return [];
+  if (canvasWidth <= rulerLeft || canvasHeight <= rulerTop) return [];
+  const cap = Math.max(0, Math.floor(maxRooms));
+  if (cap === 0) return [];
+
+  const offsetX = Number.isFinite(pan?.offsetX) ? pan.offsetX : (Number.isFinite(pan?.x) ? pan.x : 0);
+  const offsetY = Number.isFinite(pan?.offsetY) ? pan.offsetY : (Number.isFinite(pan?.y) ? pan.y : 0);
+
+  let minVisWx = Math.floor((rulerLeft - offsetX) / cellPx);
+  let maxVisWx = Math.floor((canvasWidth - offsetX - 1e-6) / cellPx);
+  let minVisWy = Math.floor((rulerTop - offsetY) / cellPx);
+  let maxVisWy = Math.floor((canvasHeight - offsetY - 1e-6) / cellPx);
+
+  const boundMinX = Number.isFinite(worldBounds?.minX) ? Math.floor(worldBounds.minX) : -60;
+  const boundMaxX = Number.isFinite(worldBounds?.maxX) ? Math.floor(worldBounds.maxX) : 60;
+  const boundMinY = Number.isFinite(worldBounds?.minY) ? Math.floor(worldBounds.minY) : -60;
+  const boundMaxY = Number.isFinite(worldBounds?.maxY) ? Math.floor(worldBounds.maxY) : 60;
+
+  minVisWx = Math.max(minVisWx, boundMinX);
+  maxVisWx = Math.min(maxVisWx, boundMaxX);
+  minVisWy = Math.max(minVisWy, boundMinY);
+  maxVisWy = Math.min(maxVisWy, boundMaxY);
+
+  if (minVisWx > maxVisWx || minVisWy > maxVisWy) return [];
+
+  const centerScreenX = rulerLeft + (canvasWidth - rulerLeft) / 2;
+  const centerScreenY = rulerTop + (canvasHeight - rulerTop) / 2;
+  const centerWx = (centerScreenX - offsetX) / cellPx;
+  const centerWy = (centerScreenY - offsetY) / cellPx;
+
+  const candidates = [];
+  for (let wx = minVisWx; wx <= maxVisWx; wx++) {
+    for (let wy = minVisWy; wy <= maxVisWy; wy++) {
+      const roomName = formatRoomName(wx, wy);
+      if (excludedRooms?.has?.(roomName)) continue;
+      const dx = wx + 0.5 - centerWx;
+      const dy = wy + 0.5 - centerWy;
+      candidates.push({
+        roomName,
+        wx,
+        wy,
+        distSq: dx * dx + dy * dy,
+      });
+    }
+  }
+
+  candidates.sort((a, b) => a.distSq - b.distSq || a.roomName.localeCompare(b.roomName));
+  return candidates.slice(0, cap);
+}
+
+export function computeOfficialBadgeRadius({cellPx = 0, level = 0, isReserved = false} = {}) {
+  if (!Number.isFinite(cellPx) || cellPx <= 0) return 0;
+  const smallScale = cellPx < 22 ? 0.86 : 1;
+  if (isReserved || level <= 0) {
+    const diameter = Math.max(4, cellPx * 0.17 * smallScale);
+    return Math.min(cellPx * 0.16, diameter / 2);
+  }
+  const clampedLevel = Math.max(1, Math.min(8, Math.round(level)));
+  const diameterRatio = 0.30 + ((clampedLevel - 1) / 7) * 0.20;
+  const diameter = Math.max(5.5, cellPx * diameterRatio * smallScale);
+  return Math.min(cellPx * 0.32, diameter / 2);
+}
+
+export function computeBadgeFallbackColor(username) {
+  const str = String(username || '?');
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) | 0;
+  }
+  const palette = ['#22c55e', '#38bdf8', '#f59e0b', '#ec4899', '#a855f7', '#ef4444', '#14b8a6', '#eab308'];
+  return palette[Math.abs(hash) % palette.length];
+}
+
+export function formatSignDate(datetimeOrTime) {
+  if (datetimeOrTime === null || datetimeOrTime === undefined || datetimeOrTime === '') return null;
+  if (typeof datetimeOrTime === 'number' && Number.isFinite(datetimeOrTime)) {
+    const d = new Date(datetimeOrTime);
+    if (!Number.isNaN(d.getTime())) {
+      return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+    }
+  }
+  if (typeof datetimeOrTime === 'string') {
+    const trimmed = datetimeOrTime.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const d = new Date(Number(trimmed));
+      if (!Number.isNaN(d.getTime())) {
+        return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+      }
+    }
+    const d = new Date(trimmed);
+    if (!Number.isNaN(d.getTime())) {
+      return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+    }
+  }
+  return null;
+}
+
+export function formatHoverRoomTooltipData({
+  roomName,
+  viewportStat = null,
+  snapshotRoom = null,
+  roomDetail = null,
+  displayMode = DEFAULT_OFFICIAL_DISPLAY_MODE,
+  usersMap = null,
+} = {}) {
+  if (!roomName) return null;
+  const kind = classifyRoomKindByName(roomName);
+  const status = viewportStat?.status || snapshotRoom?.mapStatus || 'normal';
+
+  const ownerUid = viewportStat?.own?.user || null;
+  const ownerUserRecord = ownerUid ? (usersMap instanceof Map ? usersMap.get(ownerUid) : usersMap?.[ownerUid]) : null;
+  const ownerUsername =
+    viewportStat?.own?.username
+    || ownerUserRecord?.username
+    || (viewportStat?.own ? null : (snapshotRoom?.owner || snapshotRoom?.reservedBy || null));
+
+  const ownerLevel = viewportStat?.own
+    ? Number(viewportStat.own.level) || 0
+    : (snapshotRoom?.rcl > 0 ? snapshotRoom.rcl : 0);
+
+  const isReserved = Boolean((viewportStat?.own && ownerLevel === 0) || (!viewportStat?.own && snapshotRoom?.reservedBy));
+  const isClaimed = Boolean((viewportStat?.own && ownerLevel > 0) || (!viewportStat?.own && snapshotRoom?.owner && ownerLevel > 0));
+
+  let headerBadgeText = null;
+  let headerBadgeTone = 'neutral';
+  if (status === 'closed') {
+    headerBadgeText = '未开放';
+    headerBadgeTone = 'closed';
+  } else if (status === 'out of borders') {
+    headerBadgeText = '超出边界';
+    headerBadgeTone = 'closed';
+  } else if (isClaimed) {
+    headerBadgeText = String(ownerLevel);
+    headerBadgeTone = 'rcl';
+  } else if (isReserved) {
+    headerBadgeText = '已预订';
+    headerBadgeTone = 'reserved';
+  } else if (kind === 'highway') {
+    headerBadgeText = '过道';
+  } else if (kind === 'sk') {
+    headerBadgeText = '守卫房';
+  } else if (kind === 'center') {
+    headerBadgeText = '中心房';
+  }
+
+  const mineralType = viewportStat?.mineral?.type || snapshotRoom?.mineral?.type || roomDetail?.stats?.mineralType || null;
+  const mineralMeta = mineralType ? (MINERAL_BADGE_META[mineralType] || {type: mineralType, label: mineralType, color: '#cbd5e1'}) : null;
+
+  const modeMeta = OFFICIAL_DISPLAY_MODE_MAP[displayMode] || OFFICIAL_DISPLAY_MODE_MAP.owner0;
+  let statLine = null;
+  if (modeMeta?.kind === 'stat' && typeof viewportStat?.statValue === 'number' && Number.isFinite(viewportStat.statValue) && viewportStat.statValue > 0) {
+    statLine = {
+      label: modeMeta.label,
+      valueText: formatRoomStoreEnergy(viewportStat.statValue),
+      rawValue: viewportStat.statValue,
+    };
+  } else if (modeMeta?.kind === 'claim') {
+    const claimable = viewportStat?.stat?.claimable ?? (!isClaimed && !isReserved && kind === 'normal' && status === 'normal');
+    statLine = {
+      label: '可占领状态',
+      valueText: status === 'closed' ? '未开放' : claimable ? '可占领' : '不可占领',
+    };
+  } else if (modeMeta?.kind === 'power' && viewportStat?.isPowerEnabled) {
+    statLine = {
+      label: '超能启用状态',
+      valueText: '已启用',
+    };
+  }
+
+  let sign = null;
+  if (viewportStat?.sign && (viewportStat.sign.text || viewportStat.sign.username)) {
+    const signUid = viewportStat.sign.user;
+    const signUserRecord = signUid ? (usersMap instanceof Map ? usersMap.get(signUid) : usersMap?.[signUid]) : null;
+    const signUsername = viewportStat.sign.username || signUserRecord?.username || signUid || '未知玩家';
+    sign = {
+      text: viewportStat.sign.text || '',
+      username: signUsername,
+      badgeUrl: signUsername ? `/api/live/badge?username=${encodeURIComponent(signUsername)}` : null,
+      dateText: formatSignDate(viewportStat.sign.datetime) || (viewportStat.sign.time ? `tick ${viewportStat.sign.time}` : null),
+    };
+  }
+
+  const botSummaryParts = [];
+  if (snapshotRoom) {
+    if (snapshotRoom.remoteUnderAttack) botSummaryParts.push('外矿受袭');
+    if (snapshotRoom.remoteNetValue != null) {
+      botSummaryParts.push(`外矿 ${snapshotRoom.remoteNetValue >= 0 ? '+' : ''}${snapshotRoom.remoteNetValue.toFixed(1)}/t`);
+    }
+    if (snapshotRoom.expansionScore > 0) {
+      botSummaryParts.push(`扩房评分 ${snapshotRoom.expansionScore.toFixed(1)}`);
+    }
+  }
+
+  return {
+    roomName,
+    kind,
+    status,
+    headerBadgeText,
+    headerBadgeTone,
+    owner: ownerUsername
+      ? {
+          username: ownerUsername,
+          level: ownerLevel,
+          isReserved,
+          badgeUrl: `/api/live/badge?username=${encodeURIComponent(ownerUsername)}`,
+        }
+      : null,
+    mineral: mineralMeta,
+    safeMode: Boolean(viewportStat?.safeMode),
+    isPowerEnabled: Boolean(viewportStat?.isPowerEnabled),
+    statLine,
+    sign,
+    botSummary: botSummaryParts.length > 0 ? botSummaryParts.join(' · ') : null,
+  };
+}
 
 export function computeViewportCenterWorld({
   pan = {offsetX: 0, offsetY: 0},

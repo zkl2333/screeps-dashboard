@@ -45,7 +45,7 @@ export class LiveRoomHub {
     empireMap = null,
     serverUrl = 'https://screeps.com',
     defaultShard = 'shard2',
-    maxMapRoomsPerClient = 25,
+    maxMapRoomsPerClient = 48,
     maxActiveRoomStreams = 4,
     unsubscribeGraceMs = 4000,
     roomUnsubscribeGraceMs = 45_000,

@@ -28,6 +28,36 @@ export const ROOM_DETAIL_CONCURRENCY = 6;
 const DEFAULT_TIMEOUT_MS = 25_000;
 const CDN_TERRAIN_TIMEOUT_MS = 8_000;
 
+export const VALID_MAP_STAT_NAMES = Object.freeze([
+  'owner0',
+  'claim0',
+  'minerals0',
+  'power0',
+  'energyControl8',
+  'energyControl180',
+  'energyControl1440',
+  'energyHarvested8',
+  'energyHarvested180',
+  'energyHarvested1440',
+  'energyConstruction8',
+  'energyConstruction180',
+  'energyConstruction1440',
+  'energyCreeps8',
+  'energyCreeps180',
+  'energyCreeps1440',
+  'creepsProduced8',
+  'creepsProduced180',
+  'creepsProduced1440',
+  'creepsLost8',
+  'creepsLost180',
+  'creepsLost1440',
+  'powerProcessed8',
+  'powerProcessed180',
+  'powerProcessed1440',
+]);
+
+export const VALID_MAP_STAT_NAME_SET = new Set(VALID_MAP_STAT_NAMES);
+
 export const COMPACT_ROOM_OBJECT_TYPES = new Set([
   'spawn',
   'storage',
@@ -658,7 +688,11 @@ async function fetchJsonReadOnly(url, {method = 'GET', headers, body, fetchImpl,
     if (res.status === 401 || res.status === 403) {
       throw new Error(`${label} 认证失败 (HTTP ${res.status})，请检查 Screeps 只读凭据配置`);
     }
-    throw new Error(`${label} 请求失败 (HTTP ${res.status})`);
+    const err = new Error(`${label} 请求失败 (HTTP ${res.status})`);
+    if (res.status === 404) {
+      err.statusCode = 404;
+    }
+    throw err;
   }
 
   let data;
@@ -713,6 +747,7 @@ export async function fetchMapStatsBatched({baseApi, shard, roomNames, headers, 
           mergedUsers[uid] = {
             _id: info._id ?? uid,
             username: info.username ?? mergedUsers[uid]?.username ?? null,
+            ...(info.badge !== undefined ? {badge: info.badge} : mergedUsers[uid]?.badge !== undefined ? {badge: mergedUsers[uid].badge} : {}),
           };
         }
       }
@@ -729,6 +764,93 @@ export async function fetchMapStatsBatched({baseApi, shard, roomNames, headers, 
   }
 
   return {stats: mergedStats, users: mergedUsers};
+}
+
+export async function fetchViewportMapStats({
+  shard,
+  roomNames,
+  statName = 'owner0',
+  token = null,
+  serverUrl = null,
+  fetchImpl = fetch,
+}) {
+  if (!isValidShard(shard)) {
+    throw new Error(`非法 shard 名称：${String(shard)}`);
+  }
+  if (!VALID_MAP_STAT_NAME_SET.has(statName)) {
+    throw new Error(`非法地图统计维度：${String(statName)}`);
+  }
+
+  const dedupedRooms = [...new Set((Array.isArray(roomNames) ? roomNames : []).filter(isValidRoomName))];
+  const mergedStats = {};
+  const mergedUsers = {};
+  let statsMax = 0;
+
+  if (dedupedRooms.length === 0) {
+    return {stats: mergedStats, users: mergedUsers, statsMax: 0};
+  }
+
+  const baseApi = resolveApiRoot(shard, serverUrl || undefined);
+  const url = `${baseApi}/game/map-stats`;
+  const headers = {'Content-Type': 'application/json'};
+  if (token) {
+    headers['X-Token'] = token;
+    headers['X-Username'] = token;
+  }
+
+  const requestChunk = async (chunk, requestedStatName, batchIdx) => {
+    try {
+      return await fetchJsonReadOnly(url, {
+        method: 'POST',
+        headers,
+        body: {rooms: chunk, shard, statName: requestedStatName},
+        fetchImpl,
+        token,
+        label: `拉取视口地图统计 (${requestedStatName}, 第 ${batchIdx + 1} 批)`,
+      });
+    } catch (error) {
+      if (requestedStatName === 'power0') {
+        return await fetchJsonReadOnly(url, {
+          method: 'POST',
+          headers,
+          body: {rooms: chunk, shard, statName: 'owner0'},
+          fetchImpl,
+          token,
+          label: `拉取视口地图超能回退统计 (owner0, 第 ${batchIdx + 1} 批)`,
+        });
+      }
+      throw error;
+    }
+  };
+
+  for (let i = 0; i < dedupedRooms.length; i += MAP_STATS_CHUNK_SIZE) {
+    const chunk = dedupedRooms.slice(i, i + MAP_STATS_CHUNK_SIZE);
+    const response = await requestChunk(chunk, statName, Math.floor(i / MAP_STATS_CHUNK_SIZE));
+    if (Number.isFinite(Number(response?.statsMax))) {
+      statsMax = Math.max(statsMax, Number(response.statsMax));
+    }
+    if (response?.users && typeof response.users === 'object') {
+      for (const [uid, info] of Object.entries(response.users)) {
+        if (!info || typeof info !== 'object') continue;
+        mergedUsers[uid] = {
+          _id: info._id ?? uid,
+          username: info.username ?? mergedUsers[uid]?.username ?? null,
+          ...(info.badge !== undefined ? {badge: info.badge} : mergedUsers[uid]?.badge !== undefined ? {badge: mergedUsers[uid].badge} : {}),
+        };
+      }
+    }
+    if (response?.stats && typeof response.stats === 'object') {
+      for (const [roomName, stat] of Object.entries(response.stats)) {
+        if (!stat || typeof stat !== 'object') continue;
+        mergedStats[roomName] = {
+          ...(mergedStats[roomName] || {}),
+          ...stat,
+        };
+      }
+    }
+  }
+
+  return {stats: mergedStats, users: mergedUsers, statsMax};
 }
 
 export function parseUserRoomsResponse(res, targetShard) {
@@ -952,8 +1074,17 @@ export async function fetchEncodedRoomTerrain({baseApi, shard, roomName, headers
     label: `拉取房间地形 (${shard}/${roomName})`,
   });
   const encodedTerrain = terrainData?.terrain?.[0]?.terrain;
+  if (Array.isArray(terrainData?.terrain) && terrainData.terrain.length === 0) {
+    const err = new Error(`房间 ${shard}/${roomName} 不存在或超出世界边界`);
+    err.statusCode = 404;
+    throw err;
+  }
   if (typeof encodedTerrain !== 'string' || encodedTerrain.length !== TERRAIN_STRING_LENGTH || !isValidTerrainString(encodedTerrain)) {
-    throw new Error(`房间 ${shard}/${roomName} 未返回有效 ${TERRAIN_STRING_LENGTH} 字符地形`);
+    const err = new Error(`房间 ${shard}/${roomName} 未返回有效 ${TERRAIN_STRING_LENGTH} 字符地形`);
+    if (terrainData?.terrain === null || terrainData?.terrain === undefined) {
+      err.statusCode = 404;
+    }
+    throw err;
   }
   terrainStore?.saveRoomTerrain?.(shard, roomName, encodedTerrain);
   return encodedTerrain;
