@@ -285,3 +285,119 @@ export function computeRoomBounds(roomList = []) {
   if (!Number.isFinite(minX)) return null;
   return {minX, maxX, minY, maxY};
 }
+
+export function classifyRoomKindByName(roomName) {
+  const coords = parseRoomNameCoords(roomName);
+  if (!coords) return 'normal';
+  const xNum = coords.wx < 0 ? -coords.wx - 1 : coords.wx;
+  const yNum = coords.wy < 0 ? -coords.wy - 1 : coords.wy;
+  const mx = xNum % 10;
+  const my = yNum % 10;
+  if (mx === 0 || my === 0) return 'highway';
+  if (mx === 5 && my === 5) return 'center';
+  if (mx >= 4 && mx <= 6 && my >= 4 && my <= 6) return 'sk';
+  return 'normal';
+}
+
+export function formatRoomStoreEnergy(energy, legacyHasFlag = false) {
+  if (typeof energy === 'number' && Number.isFinite(energy)) {
+    const val = Math.max(0, energy);
+    if (val >= 1_000_000) {
+      return `${(val / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+    }
+    if (val >= 1_000) {
+      return `${(val / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+    }
+    return String(Math.round(val));
+  }
+  return legacyHasFlag ? '有' : '无';
+}
+
+export function isEmpireLinkVisible(link, layers = {}) {
+  if (!link || typeof link.kind !== 'string') return false;
+  if (
+    link.kind === 'remote-active'
+    || link.kind === 'remote-draining'
+    || link.kind === 'remote-attacked'
+    || link.kind === 'remote-retired'
+  ) {
+    return Boolean(layers.remotes);
+  }
+  if (link.kind === 'expand-primary' || link.kind === 'expand-support') {
+    return Boolean(layers.expand);
+  }
+  if (link.kind === 'garrison' || link.kind === 'combat-mission') {
+    return Boolean(layers.combat);
+  }
+  return Boolean(layers.orders);
+}
+
+export function computeParallelLinkOffsets({
+  links = [],
+  rooms = {},
+  layers = {},
+  view = {offsetX: 0, offsetY: 0, cellPx: 42},
+  spacingPx = null,
+} = {}) {
+  const cell = Number.isFinite(view?.cellPx) ? view.cellPx : 42;
+  const offsetX = Number.isFinite(view?.offsetX) ? view.offsetX : 0;
+  const offsetY = Number.isFinite(view?.offsetY) ? view.offsetY : 0;
+  const resolvedSpacing = Number.isFinite(spacingPx)
+    ? spacingPx
+    : Math.min(7, Math.max(3.5, cell * 0.08));
+
+  const groups = new Map();
+  for (const link of Array.isArray(links) ? links : []) {
+    if (!link?.from || !link?.to) continue;
+    if (!isEmpireLinkVisible(link, layers)) continue;
+    const fromRoom = rooms[link.from];
+    const toRoom = rooms[link.to];
+    if (!fromRoom || !toRoom) continue;
+    const [canonFrom, canonTo] = [link.from, link.to].sort();
+    const pairKey = `${canonFrom}|${canonTo}`;
+    let group = groups.get(pairKey);
+    if (!group) {
+      group = {canonFrom, canonTo, items: []};
+      groups.set(pairKey, group);
+    }
+    group.items.push(link);
+  }
+
+  const result = [];
+  for (const group of groups.values()) {
+    const items = group.items.slice().sort((a, b) => (
+      String(a.kind || '').localeCompare(String(b.kind || ''))
+      || String(a.from || '').localeCompare(String(b.from || ''))
+      || String(a.to || '').localeCompare(String(b.to || ''))
+      || String(a.orderId || '').localeCompare(String(b.orderId || ''))
+    ));
+    const canonA = rooms[group.canonFrom];
+    const canonB = rooms[group.canonTo];
+    const cdx = (canonB.wx - canonA.wx) * cell;
+    const cdy = (canonB.wy - canonA.wy) * cell;
+    const len = Math.hypot(cdx, cdy);
+    const nx = len > 0 ? -cdy / len : 0;
+    const ny = len > 0 ? cdx / len : 0;
+    const count = items.length;
+
+    for (let idx = 0; idx < count; idx++) {
+      const link = items[idx];
+      const from = rooms[link.from];
+      const to = rooms[link.to];
+      const offsetAmount = count > 1 ? (idx - (count - 1) / 2) * resolvedSpacing : 0;
+      const ox = nx * offsetAmount;
+      const oy = ny * offsetAmount;
+      result.push({
+        link,
+        x1: offsetX + (from.wx + 0.5) * cell + ox,
+        y1: offsetY + (from.wy + 0.5) * cell + oy,
+        x2: offsetX + (to.wx + 0.5) * cell + ox,
+        y2: offsetY + (to.wy + 0.5) * cell + oy,
+        offsetPx: offsetAmount,
+        groupSize: count,
+        groupIndex: idx,
+      });
+    }
+  }
+  return result;
+}

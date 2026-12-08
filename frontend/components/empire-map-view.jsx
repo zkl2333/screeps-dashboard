@@ -31,12 +31,15 @@ import {LiveRoomInspector} from '@/components/live-room-inspector';
 import {useLiveRoomStream} from '@/hooks/use-live-room-stream';
 import {api} from '../lib/api.js';
 import {
+  classifyRoomKindByName,
   computeFitRoomInViewportCamera,
+  computeParallelLinkOffsets,
   computeRoomBounds,
   computeRoomScreenRect,
   computeVisibleRoomsForLiveStream,
   EMPIRE_MAX_CELL_PX,
   EMPIRE_MIN_CELL_PX,
+  formatRoomStoreEnergy,
   formatWorldX,
   formatWorldY,
   KIND_LABELS,
@@ -74,6 +77,20 @@ const LAYER_CONFIG = [
   {id: 'expand', label: '扩房候选', color: '#4ade80'},
   {id: 'resources', label: '过道资源', color: '#fb923c'},
   {id: 'orders', label: '任务与物流线', color: '#a855f7'},
+];
+
+const LINK_LEGEND_ITEMS = [
+  {kind: 'remote-active', label: '活跃外矿', color: '#38bdf8', dashed: false},
+  {kind: 'remote-draining', label: '排空外矿', color: '#facc15', dashed: true},
+  {kind: 'remote-retired', label: '退役外矿', color: '#d97706', dashed: false},
+  {kind: 'remote-attacked', label: '受袭外矿', color: '#f43f5e', dashed: false},
+  {kind: 'garrison', label: '驻防援助', color: '#fbbf24', dashed: false},
+  {kind: 'combat-mission', label: '进攻/战区', color: '#f87171', dashed: false},
+  {kind: 'expand-primary', label: '主扩房', color: '#4ade80', dashed: false},
+  {kind: 'expand-support', label: '援建扩张', color: '#4ade80', dashed: true},
+  {kind: 'shipment', label: '资源调拨', color: '#2dd4bf', dashed: true},
+  {kind: 'orders', label: '任务订单', color: '#38bdf8', dashed: true},
+  {kind: 'portal', label: '传送门', color: '#a855f7', dashed: true},
 ];
 
 const LIVE_CONNECTION_BADGE = {
@@ -368,6 +385,7 @@ export function EmpireMapView({
   const snapshotReqIdRef = useRef(0);
   const detailReqIdRef = useRef(0);
   const fittedShardRef = useRef(null);
+  const lastSnapshotShardRef = useRef(null);
 
   const drawRef = useRef(null);
 
@@ -887,8 +905,16 @@ export function EmpireMapView({
         });
       }
 
+      const isSameShardRefresh = lastSnapshotShardRef.current === shardName;
+      lastSnapshotShardRef.current = shardName;
       const firstOwned = Object.values(nextSnap.rooms || {}).find(r => r.role === 'owned');
-      setSelectedRoom(prev => (prev && nextSnap.rooms?.[prev] ? prev : (firstOwned?.roomName || Object.keys(nextSnap.rooms || {})[0] || null)));
+      setSelectedRoom(prev => {
+        if (liveFocusRoomRef.current) return liveFocusRoomRef.current;
+        if (prev && (nextSnap.rooms?.[prev] || (isSameShardRefresh && parseRoomNameCoords(prev)))) {
+          return prev;
+        }
+        return firstOwned?.roomName || Object.keys(nextSnap.rooms || {})[0] || null;
+      });
 
       const shouldAutoFit = fittedShardRef.current !== shardName;
       if (shouldAutoFit) {
@@ -1345,18 +1371,15 @@ export function EmpireMapView({
       pumpTerrainQueue();
     }
 
-    // 3. Links
-    for (const link of snapshot?.links || []) {
-      const from = rooms[link.from];
-      const to = rooms[link.to];
-      if (!from || !to) continue;
-      const x1 = view.offsetX + (from.wx + 0.5) * cell;
-      const y1 = view.offsetY + (from.wy + 0.5) * cell;
-      const x2 = view.offsetX + (to.wx + 0.5) * cell;
-      const y2 = view.offsetY + (to.wy + 0.5) * cell;
-
+    // 3. Links (with parallel offset for multi-link room pairs)
+    const laidOutLinks = computeParallelLinkOffsets({
+      links: snapshot?.links,
+      rooms,
+      layers,
+      view,
+    });
+    for (const {link, x1, y1, x2, y2} of laidOutLinks) {
       if (link.kind === 'remote-active' || link.kind === 'remote-draining' || link.kind === 'remote-attacked' || link.kind === 'remote-retired') {
-        if (!layers.remotes) continue;
         const color = link.kind === 'remote-attacked'
           ? 'rgba(244, 63, 94, 0.9)'
           : link.kind === 'remote-active'
@@ -1366,12 +1389,10 @@ export function EmpireMapView({
               : 'rgba(217, 119, 6, 0.6)';
         drawArrowLine(ctx, x1, y1, x2, y2, color, link.kind === 'remote-attacked' ? 2.4 : 1.8, link.kind === 'remote-draining' ? [6, 4] : null);
       } else if (link.kind === 'expand-primary' || link.kind === 'expand-support') {
-        if (!layers.expand) continue;
         drawArrowLine(ctx, x1, y1, x2, y2, link.kind === 'expand-primary' ? 'rgba(74, 222, 128, 0.92)' : 'rgba(74, 222, 128, 0.55)', 2.2, link.kind === 'expand-support' ? [6, 4] : null);
       } else if (link.kind === 'garrison' || link.kind === 'combat-mission') {
-        if (!layers.combat) continue;
         drawArrowLine(ctx, x1, y1, x2, y2, link.kind === 'garrison' ? 'rgba(251, 191, 36, 0.85)' : 'rgba(248, 113, 113, 0.85)', 2, null);
-      } else if (layers.orders) {
+      } else {
         const color = link.kind === 'shipment' ? 'rgba(45, 212, 191, 0.85)' : link.kind === 'portal' ? 'rgba(168, 85, 247, 0.75)' : 'rgba(56, 189, 248, 0.75)';
         drawArrowLine(ctx, x1, y1, x2, y2, color, 1.8, [6, 4]);
       }
@@ -1460,17 +1481,21 @@ export function EmpireMapView({
     }
 
     const hoveredName = hoveredRoomRef.current;
-    if (hoveredName && hoveredName !== focusRoom && rooms[hoveredName]) {
-      const hr = rooms[hoveredName];
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.8;
-      ctx.strokeRect(view.offsetX + hr.wx * cell + 1, view.offsetY + hr.wy * cell + 1, Math.max(1, cell - 2), Math.max(1, cell - 2));
+    if (hoveredName && hoveredName !== focusRoom) {
+      const hr = rooms[hoveredName] || parseRoomNameCoords(hoveredName);
+      if (hr) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(view.offsetX + hr.wx * cell + 1, view.offsetY + hr.wy * cell + 1, Math.max(1, cell - 2), Math.max(1, cell - 2));
+      }
     }
-    if (selectedRoom && selectedRoom !== focusRoom && rooms[selectedRoom]) {
-      const sr = rooms[selectedRoom];
-      ctx.strokeStyle = '#facc15';
-      ctx.lineWidth = 2.6;
-      ctx.strokeRect(view.offsetX + sr.wx * cell + 0.5, view.offsetY + sr.wy * cell + 0.5, Math.max(1, cell - 1), Math.max(1, cell - 1));
+    if (selectedRoom && selectedRoom !== focusRoom) {
+      const sr = rooms[selectedRoom] || parseRoomNameCoords(selectedRoom);
+      if (sr) {
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 2.6;
+        ctx.strokeRect(view.offsetX + sr.wx * cell + 0.5, view.offsetY + sr.wy * cell + 0.5, Math.max(1, cell - 1), Math.max(1, cell - 1));
+      }
     }
 
     ctx.restore();
@@ -2013,7 +2038,7 @@ export function EmpireMapView({
               }
             }
             const r = getRoomAtPointer(e.clientX, e.clientY);
-            if (r && snapshot?.rooms?.[r.roomName]) {
+            if (r?.roomName) {
               setSelectedRoom(r.roomName);
             }
           }}
@@ -2221,7 +2246,7 @@ export function EmpireMapView({
                       <CardTitle className="font-mono text-sm font-semibold">
                         {selectedRoom || '未选中房间'}
                       </CardTitle>
-                      {selectedRoomObj && (
+                      {selectedRoom && selectedRoomObj ? (
                         <Badge
                           variant={
                             selectedRoomObj.role === 'owned'
@@ -2233,7 +2258,17 @@ export function EmpireMapView({
                         >
                           {(ROLE_META[selectedRoomObj.role] || ROLE_META.neutral).label}
                         </Badge>
-                      )}
+                      ) : selectedRoom ? (() => {
+                        const kind = classifyRoomKindByName(selectedRoom);
+                        const label = kind === 'highway'
+                          ? '过道房间'
+                          : kind === 'center'
+                            ? '中心房'
+                            : kind === 'sk'
+                              ? '守卫巢穴'
+                              : '未侦察';
+                        return <Badge variant="outline">{label}</Badge>;
+                      })() : null}
                     </div>
                     {selectedRoom && (
                       <button
@@ -2248,44 +2283,69 @@ export function EmpireMapView({
                 </CardHeader>
 
                 <CardContent className="px-3.5">
-                  {selectedRoomObj ? (
+                  {selectedRoom ? (
                     <div className="space-y-2.5">
-                      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-border bg-muted/25 p-2.5 text-[11px]">
-                        <div className="flex justify-between gap-1">
-                          <span className="text-muted-foreground">房主</span>
-                          <span className="truncate font-mono text-foreground">{selectedRoomObj.owner || selectedRoomObj.reservedBy || '无主'}</span>
-                        </div>
-                        <div className="flex justify-between gap-1">
-                          <span className="text-muted-foreground">等级/类型</span>
-                          <span className="font-mono text-foreground tabular-nums">
-                            {selectedRoomObj.rcl > 0 ? `RCL ${selectedRoomObj.rcl}` : (KIND_LABELS[selectedRoomObj.kind] || selectedRoomObj.kind)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between gap-1">
-                          <span className="text-muted-foreground">矿物</span>
-                          <span className="font-mono text-foreground">{selectedRoomObj.mineral ? selectedRoomObj.mineral.type : '—'}</span>
-                        </div>
-                        <div className="flex justify-between gap-1">
-                          <span className="text-muted-foreground">状态</span>
-                          <span className="font-mono text-foreground">{STATUS_LABELS[selectedRoomObj.mapStatus] || selectedRoomObj.mapStatus}</span>
-                        </div>
-                        {selectedRoomObj.expansionScore > 0 && (
+                      {selectedRoomObj ? (
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-border bg-muted/25 p-2.5 text-[11px]">
                           <div className="flex justify-between gap-1">
-                            <span className="text-muted-foreground">扩房评分</span>
-                            <span className="font-mono font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
-                              {selectedRoomObj.expansionScore.toFixed(2)}
+                            <span className="text-muted-foreground">房主</span>
+                            <span className="truncate font-mono text-foreground">{selectedRoomObj.owner || selectedRoomObj.reservedBy || '无主'}</span>
+                          </div>
+                          <div className="flex justify-between gap-1">
+                            <span className="text-muted-foreground">等级/类型</span>
+                            <span className="font-mono text-foreground tabular-nums">
+                              {selectedRoomObj.rcl > 0 ? `RCL ${selectedRoomObj.rcl}` : (KIND_LABELS[selectedRoomObj.kind] || selectedRoomObj.kind)}
                             </span>
                           </div>
-                        )}
-                        {selectedRoomObj.remoteNetValue != null && (
                           <div className="flex justify-between gap-1">
-                            <span className="text-muted-foreground">外矿净收益</span>
-                            <span className="font-mono text-sky-600 tabular-nums dark:text-sky-400">
-                              {selectedRoomObj.remoteNetValue.toFixed(2)}/t
+                            <span className="text-muted-foreground">矿物</span>
+                            <span className="font-mono text-foreground">{selectedRoomObj.mineral ? selectedRoomObj.mineral.type : '—'}</span>
+                          </div>
+                          <div className="flex justify-between gap-1">
+                            <span className="text-muted-foreground">状态</span>
+                            <span className="font-mono text-foreground">{STATUS_LABELS[selectedRoomObj.mapStatus] || selectedRoomObj.mapStatus}</span>
+                          </div>
+                          {selectedRoomObj.expansionScore > 0 && (
+                            <div className="flex justify-between gap-1">
+                              <span className="text-muted-foreground">扩房评分</span>
+                              <span className="font-mono font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
+                                {selectedRoomObj.expansionScore.toFixed(2)}
+                              </span>
+                            </div>
+                          )}
+                          {selectedRoomObj.remoteNetValue != null && (
+                            <div className="flex justify-between gap-1">
+                              <span className="text-muted-foreground">外矿净收益</span>
+                              <span className="font-mono text-sky-600 tabular-nums dark:text-sky-400">
+                                {selectedRoomObj.remoteNetValue.toFixed(2)}/t
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-border bg-muted/25 p-2.5 text-[11px]">
+                          <div className="flex justify-between gap-1">
+                            <span className="text-muted-foreground">类型</span>
+                            <span className="font-mono text-foreground">
+                              {KIND_LABELS[classifyRoomKindByName(selectedRoom)] || '常规房'}
                             </span>
                           </div>
-                        )}
-                      </div>
+                          <div className="flex justify-between gap-1">
+                            <span className="text-muted-foreground">快照</span>
+                            <span className="font-mono text-muted-foreground">未在快照内</span>
+                          </div>
+                          <div className="flex justify-between gap-1">
+                            <span className="text-muted-foreground">矿物</span>
+                            <span className="font-mono text-foreground">{selectedDetail?.stats?.mineralType || '—'}</span>
+                          </div>
+                          <div className="flex justify-between gap-1">
+                            <span className="text-muted-foreground">详情</span>
+                            <span className="font-mono text-foreground">
+                              {detailLoading ? '读取中…' : selectedDetail ? '已同步' : '待拉取'}
+                            </span>
+                          </div>
+                        </div>
+                      )}
 
                       {detailError && (
                         <Alert variant="destructive">
@@ -2294,13 +2354,19 @@ export function EmpireMapView({
                       )}
 
                       {selectedDetail?.stats && (
-                        <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-border bg-muted/35 p-2 font-mono text-[10px] text-foreground tabular-nums">
+                        <div
+                          data-empire-room-stats="true"
+                          className="grid grid-cols-3 gap-1.5 rounded-lg border border-border bg-muted/35 p-2 font-mono text-[10px] text-foreground tabular-nums"
+                        >
                           <div>母巢 {selectedDetail.stats.spawns ?? 0}</div>
                           <div>塔 {selectedDetail.stats.towers ?? 0}</div>
                           <div>能量源 {selectedDetail.stats.sources ?? 0}</div>
                           <div>城墙 {selectedDetail.stats.ramparts ?? 0}</div>
                           <div>建筑墙 {selectedDetail.stats.walls ?? 0}</div>
-                          <div>仓库 {selectedDetail.stats.hasStorage ? '有' : '无'}</div>
+                          <div>扩展 {selectedDetail.stats.extensions ?? 0}</div>
+                          <div>仓库 {formatRoomStoreEnergy(selectedDetail.stats.storageEnergy, selectedDetail.stats.hasStorage)}</div>
+                          <div>终端 {formatRoomStoreEnergy(selectedDetail.stats.terminalEnergy)}</div>
+                          <div>实验室 {selectedDetail.stats.labs ?? 0}</div>
                         </div>
                       )}
 
@@ -2309,8 +2375,8 @@ export function EmpireMapView({
                           type="button"
                           size="sm"
                           className="w-full"
-                          data-empire-live-room={selectedRoomObj.roomName}
-                          onClick={() => enterLiveFocusRoom(selectedRoomObj.roomName, {saveCurrentView: true})}
+                          data-empire-live-room={selectedRoom}
+                          onClick={() => enterLiveFocusRoom(selectedRoom, {saveCurrentView: true})}
                         >
                           <Radio className="size-3.5" />
                           <span>进入 1:1 实时房间</span>
@@ -2321,20 +2387,20 @@ export function EmpireMapView({
                             variant="outline"
                             size="sm"
                             className="flex-1"
-                            data-empire-sim-room={selectedRoomObj.roomName}
-                            onClick={() => onOpenPlanSim(selectedRoomObj.roomName, activeShard)}
+                            data-empire-sim-room={selectedRoom}
+                            onClick={() => onOpenPlanSim(selectedRoom, activeShard)}
                           >
                             <MapIcon className="size-3.5" />
                             <span>在规划器中模拟此房</span>
                           </Button>
                         )}
-                        {selectedRoomObj.role === 'owned' && onOpenRoom && (
+                        {onOpenRoom && (
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
-                            data-empire-drawer-room={selectedRoomObj.roomName}
-                            onClick={() => onOpenRoom(selectedRoomObj.roomName, activeShard)}
+                            data-empire-drawer-room={selectedRoom}
+                            onClick={() => onOpenRoom(selectedRoom, activeShard)}
                           >
                             <ExternalLink className="size-3.5" />
                             <span>详情抽屉</span>
@@ -2374,6 +2440,29 @@ export function EmpireMapView({
                         <span className="truncate text-foreground">{layer.label}</span>
                       </label>
                     ))}
+                  </div>
+
+                  <div className="mt-2.5 border-t border-border pt-2.5" data-empire-link-legend="true">
+                    <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">连线图例</div>
+                    <div className="grid grid-cols-2 gap-x-2.5 gap-y-1">
+                      {LINK_LEGEND_ITEMS.map(item => (
+                        <div key={item.kind} className="flex items-center gap-1.5 text-[11px] text-foreground">
+                          <svg width="22" height="8" viewBox="0 0 22 8" className="shrink-0" aria-hidden="true">
+                            <line
+                              x1="1"
+                              y1="4"
+                              x2="21"
+                              y2="4"
+                              stroke={item.color}
+                              strokeWidth="2.2"
+                              strokeDasharray={item.dashed ? '4 2.5' : undefined}
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                          <span className="truncate">{item.label}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </CardContent>
               </Card>

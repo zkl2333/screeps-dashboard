@@ -251,6 +251,24 @@ test('ScreepsWsClient subscribeChannel manages refcounting, safe dispatch, and r
 
   unsubRoom();
   assert.equal(sock2.sent.includes('unsubscribe room:shard2/E43N29'), true);
+
+  // Explicit reconnect() closes current socket and re-establishes session with active subscriptions
+  const unsubReconnect = client.subscribeChannel('room:shard2/E44N28', () => {});
+  sock2.emit('message', {data: JSON.stringify(['room:shard2/E44N28', {gameTime: 43}])});
+  const triggered = client.reconnect();
+  assert.equal(triggered, true);
+  assert.equal(client.getStatus().authenticated, false);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(sockets.length, 3);
+  const sock3 = sockets[2];
+  assert.deepEqual(sock3.sent, [
+    'auth tok',
+    'subscribe user:u1/console',
+    'subscribe user:u1/cpu',
+    'subscribe room:shard2/E44N28',
+  ]);
+
+  unsubReconnect();
   client.stop();
 });
 

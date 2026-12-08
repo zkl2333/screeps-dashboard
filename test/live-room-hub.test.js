@@ -6,13 +6,25 @@ function createFakeWsClient({authenticated = true, userId = 'u-self'} = {}) {
   const listeners = new Map();
   const subscribeCalls = [];
   const unsubscribeCalls = [];
+  const events = [];
+  let reconnectCalls = 0;
   return {
     authenticated,
     userId,
     subscribeCalls,
     unsubscribeCalls,
+    events,
+    get reconnectCalls() {
+      return reconnectCalls;
+    },
+    reconnect() {
+      reconnectCalls++;
+      events.push({op: 'reconnect'});
+      return true;
+    },
     subscribeChannel(channel, fn) {
       subscribeCalls.push(channel);
+      events.push({op: 'subscribe', channel});
       let set = listeners.get(channel);
       if (!set) {
         set = new Set();
@@ -26,6 +38,7 @@ function createFakeWsClient({authenticated = true, userId = 'u-self'} = {}) {
         set.delete(fn);
         if (set.size === 0) listeners.delete(channel);
         unsubscribeCalls.push(channel);
+        events.push({op: 'unsubscribe', channel});
       };
     },
     emitFrame(channel, payload, receivedAt = new Date().toISOString()) {
@@ -295,7 +308,7 @@ test('LiveRoomHub subscribeMapVisual shares one WS subscription per shard, cache
   hub.close();
 });
 
-test('LiveRoomHub keeps roomPools warm during grace period, replays snapshot instantly on re-subscribe, and LRU-evicts idle pools instead of 429', async () => {
+test('LiveRoomHub immediately unsubscribes upstream WS on leave, caches warm snapshot in memory LRU, and refreshes authoritatively on re-subscribe', async () => {
   const wsClient = createFakeWsClient();
   let clock = 1_000;
   const hub = new LiveRoomHub({
@@ -303,6 +316,7 @@ test('LiveRoomHub keeps roomPools warm during grace period, replays snapshot ins
     defaultShard: 'shard2',
     maxActiveRoomStreams: 2,
     roomUnsubscribeGraceMs: 80,
+    roomCacheMaxEntries: 2,
     now: () => clock,
     dashboard: {
       async getRoomTerrain(room, shard) {
@@ -311,58 +325,304 @@ test('LiveRoomHub keeps roomPools warm during grace period, replays snapshot ins
     },
   });
 
-  // Subscribe E43N29 and emit frame
+  // Subscribe E43N29 and emit WS frame
   const evts1 = [];
   const sub1 = hub.subscribeRoom({shard: 'shard2', room: 'E43N29', onEvent: evt => evts1.push(evt)});
   await new Promise(resolve => setTimeout(resolve, 10));
   wsClient.emitFrame('room:shard2/E43N29', {
     gameTime: 500,
-    objects: {sp1: {type: 'spawn', x: 25, y: 25}},
+    objects: {
+      sp1: {type: 'spawn', x: 25, y: 25},
+      old1: {type: 'creep', x: 5, y: 5},
+    },
   });
   assert.equal(evts1.length, 1);
   assert.equal(evts1[0].event, 'room_snapshot');
+  assert.equal(evts1[0].data.gameTime, 500);
 
-  // Unsubscribe E43N29 -> enters warm grace, NOT immediately unsubscribed
-  clock = 1_100;
+  // Unsubscribe last client -> IMMEDIATELY unsubscribes upstream WS (no idle room: channel left on WS)
+  clock = 1_010;
   sub1.unsubscribe();
-  assert.equal(wsClient.unsubscribeCalls.length, 0);
+  assert.deepEqual(wsClient.unsubscribeCalls, ['room:shard2/E43N29']);
   assert.equal(hub.getStatus().activeRoomChannels, 0);
   assert.equal(hub.getStatus().warmRoomChannels, 1);
+  assert.deepEqual(hub.getStatus().warmRooms, ['shard2/E43N29']);
 
-  // Frame arriving during grace updates cached state
-  wsClient.emitFrame('room:shard2/E43N29', {
-    gameTime: 501,
-    objects: {sp1: {x: 26}},
-  });
-
-  // Re-subscribe E43N29 within grace -> immediate room_snapshot with latest state, no new WS subscribe
+  // Re-subscribe E43N29 within TTL -> instant cached room_snapshot AND background WS re-subscribe
+  clock = 1_030;
   const evtsRejoin = [];
   const sub1b = hub.subscribeRoom({shard: 'shard2', room: 'E43N29', onEvent: evt => evtsRejoin.push(evt)});
   assert.equal(evtsRejoin.length, 1);
   assert.equal(evtsRejoin[0].event, 'room_snapshot');
-  assert.equal(evtsRejoin[0].data.gameTime, 501);
-  assert.equal(evtsRejoin[0].data.objects.sp1.x, 26);
-  assert.equal(wsClient.subscribeCalls.length, 1);
+  assert.equal(evtsRejoin[0].data.gameTime, 500);
+  assert.equal(evtsRejoin[0].data.objects.sp1.x, 25);
+  assert.equal(wsClient.subscribeCalls.length, 2);
 
-  // Move sub1b to idle at t=1200, subscribe E44N28 and move it to idle at t=1300
-  clock = 1_200;
+  // When first real WS frame arrives on re-subscribe, emits authoritative room_snapshot (without stale old1)
+  wsClient.emitFrame('room:shard2/E43N29', {
+    gameTime: 505,
+    objects: {sp1: {type: 'spawn', x: 26, y: 25}},
+  });
+  assert.equal(evtsRejoin.length, 2);
+  assert.equal(evtsRejoin[1].event, 'room_snapshot');
+  assert.equal(evtsRejoin[1].data.gameTime, 505);
+  assert.equal(evtsRejoin[1].data.objects.sp1.x, 26);
+  assert.equal(evtsRejoin[1].data.objects.old1, undefined);
+
+  // Next WS frame goes out as room_delta
+  wsClient.emitFrame('room:shard2/E43N29', {
+    gameTime: 506,
+    objects: {sp1: {x: 27}},
+  });
+  assert.equal(evtsRejoin.length, 3);
+  assert.equal(evtsRejoin[2].event, 'room_delta');
+  assert.equal(evtsRejoin[2].data.gameTime, 506);
+
+  // Cache LRU eviction (roomCacheMaxEntries=2): cache E43N29, E44N28, E45N28 sequentially
   sub1b.unsubscribe();
+  clock = 1_040;
   const sub2 = hub.subscribeRoom({shard: 'shard2', room: 'E44N28', onEvent: () => {}});
-  clock = 1_300;
+  await new Promise(resolve => setTimeout(resolve, 10));
+  wsClient.emitFrame('room:shard2/E44N28', {gameTime: 600, objects: {s2: {type: 'spawn', x: 10, y: 10}}});
   sub2.unsubscribe();
-  assert.equal(hub.getStatus().warmRoomChannels, 2);
 
-  // Subscribing a 3rd room (maxActiveRoomStreams=2) should evict oldest idle (E43N29) instead of throwing 429
+  clock = 1_050;
   const sub3 = hub.subscribeRoom({shard: 'shard2', room: 'E45N28', onEvent: () => {}});
-  assert.ok(wsClient.unsubscribeCalls.includes('room:shard2/E43N29'));
-  assert.equal(hub.getStatus().activeRoomChannels, 1);
-  assert.equal(hub.getStatus().warmRoomChannels, 1);
-
-  // Wait past grace period so E44N28 expires naturally
-  await new Promise(resolve => setTimeout(resolve, 110));
-  assert.ok(wsClient.unsubscribeCalls.includes('room:shard2/E44N28'));
-  assert.equal(hub.getStatus().warmRoomChannels, 0);
-
+  await new Promise(resolve => setTimeout(resolve, 10));
+  wsClient.emitFrame('room:shard2/E45N28', {gameTime: 700, objects: {s3: {type: 'spawn', x: 12, y: 12}}});
   sub3.unsubscribe();
+
+  assert.equal(hub.getStatus().warmRoomChannels, 2);
+  assert.deepEqual(hub.getStatus().warmRooms, ['shard2/E44N28', 'shard2/E45N28']);
+
+  // Advance clock past TTL -> warm cache entries expire
+  clock = 1_200;
+  assert.equal(hub.getStatus().warmRoomChannels, 0);
+  assert.deepEqual(hub.getStatus().warmRooms, []);
+
+  hub.close();
+});
+
+test('LiveRoomHub enforces strict single upstream room: WS subscription on switch and promotes remaining active room on close', async () => {
+  const wsClient = createFakeWsClient();
+  const hub = new LiveRoomHub({
+    wsClient,
+    defaultShard: 'shard2',
+    maxActiveRoomStreams: 4,
+    dashboard: {
+      async getRoomTerrain(room, shard) {
+        return {shard, room, terrain: '0'.repeat(2500)};
+      },
+    },
+  });
+
+  // Tab 1 opens E43N29
+  const evtsA = [];
+  const subA = hub.subscribeRoom({shard: 'shard2', room: 'E43N29', onEvent: evt => evtsA.push(evt)});
+  await new Promise(resolve => setTimeout(resolve, 10));
+  wsClient.emitFrame('room:shard2/E43N29', {
+    gameTime: 10,
+    objects: {c1: {type: 'creep', x: 20, y: 20}},
+  });
+  assert.equal(evtsA.length, 1);
+
+  // Tab 2 opens E44N28 while Tab 1 is still open -> MUST unsubscribe E43N29 BEFORE subscribing E44N28
+  const evtsB = [];
+  const subB = hub.subscribeRoom({shard: 'shard2', room: 'E44N28', onEvent: evt => evtsB.push(evt)});
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(wsClient.events, [
+    {op: 'subscribe', channel: 'room:shard2/E43N29'},
+    {op: 'unsubscribe', channel: 'room:shard2/E43N29'},
+    {op: 'subscribe', channel: 'room:shard2/E44N28'},
+  ]);
+
+  wsClient.emitFrame('room:shard2/E44N28', {
+    gameTime: 11,
+    objects: {c2: {type: 'creep', x: 30, y: 30}},
+  });
+  assert.equal(evtsB.length, 1);
+  assert.equal(evtsB[0].event, 'room_snapshot');
+
+  // Closing Tab 2 immediately unsubscribes E44N28 and promotes Tab 1's active E43N29 back to upstream WS
+  subB.unsubscribe();
+  assert.deepEqual(wsClient.events.slice(-2), [
+    {op: 'unsubscribe', channel: 'room:shard2/E44N28'},
+    {op: 'subscribe', channel: 'room:shard2/E43N29'},
+  ]);
+
+  wsClient.emitFrame('room:shard2/E43N29', {
+    gameTime: 15,
+    objects: {c1: {type: 'creep', x: 21, y: 20}},
+  });
+  // Promoted room receives authoritative room_snapshot after re-attaching upstream WS
+  assert.equal(evtsA.length, 2);
+  assert.equal(evtsA[1].event, 'room_snapshot');
+  assert.equal(evtsA[1].data.gameTime, 15);
+  assert.equal(evtsA[1].data.objects.c1.x, 21);
+
+  subA.unsubscribe();
+  assert.deepEqual(wsClient.events.slice(-1), [
+    {op: 'unsubscribe', channel: 'room:shard2/E43N29'},
+  ]);
+  hub.close();
+});
+
+test('LiveRoomHub cold room fetches REST room-objects first frame in parallel and replaces cleanly on first WS frame (no ghost objects)', async () => {
+  const wsClient = createFakeWsClient();
+  const apiCalls = [];
+  const hub = new LiveRoomHub({
+    wsClient,
+    defaultShard: 'shard2',
+    api: {
+      async get(endpoint, query) {
+        apiCalls.push({endpoint, query});
+        await new Promise(resolve => setTimeout(resolve, 10));
+        return {
+          ok: 1,
+          objects: [
+            {_id: 'sp1', type: 'spawn', x: 25, y: 25},
+            {_id: 'ghost1', type: 'creep', x: 5, y: 5},
+          ],
+          users: {'u-self': {username: 'me'}},
+        };
+      },
+    },
+    dashboard: {
+      async getRoomTerrain(room, shard) {
+        await new Promise(resolve => setTimeout(resolve, 15));
+        return {shard, room, terrain: '0'.repeat(2500)};
+      },
+    },
+  });
+
+  const events = [];
+  const sub = hub.subscribeRoom({
+    shard: 'shardX',
+    room: 'E46N33',
+    onEvent: evt => events.push(evt),
+  });
+
+  await new Promise(resolve => setTimeout(resolve, 35));
+  assert.deepEqual(apiCalls, [{endpoint: '/api/game/room-objects', query: {room: 'E46N33', shard: 'shardX'}}]);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].event, 'room_snapshot');
+  assert.equal(events[0].data.source, 'rest');
+  assert.equal(events[0].data.objects.sp1.x, 25);
+  assert.equal(events[0].data.objects.ghost1.x, 5);
+  assert.equal(events[0].data.users['u-self'].username, 'me');
+
+  // First authoritative WS frame arrives without ghost1 -> replaces cleanly (NO ghost1 residue!)
+  wsClient.emitFrame('room:shardX/E46N33', {
+    gameTime: 200,
+    objects: {
+      sp1: {type: 'spawn', x: 25, y: 25},
+      c_new: {type: 'creep', x: 10, y: 10},
+    },
+    users: {'u-self': {username: 'me'}},
+  });
+  assert.equal(events.length, 2);
+  assert.equal(events[1].event, 'room_snapshot');
+  assert.equal(events[1].data.source, 'ws');
+  assert.equal(events[1].data.gameTime, 200);
+  assert.equal(events[1].data.objects.ghost1, undefined);
+  assert.equal(events[1].data.objects.c_new.x, 10);
+
+  // Subsequent frame arrives as room_delta
+  wsClient.emitFrame('room:shardX/E46N33', {
+    gameTime: 201,
+    objects: {c_new: {x: 11}},
+  });
+  assert.equal(events.length, 3);
+  assert.equal(events[2].event, 'room_delta');
+
+  sub.unsubscribe();
+
+  // Reverse race: WS arrives BEFORE slow REST resolves -> late REST must be ignored
+  const slowHub = new LiveRoomHub({
+    wsClient,
+    defaultShard: 'shard2',
+    api: {
+      async get() {
+        await new Promise(resolve => setTimeout(resolve, 45));
+        return {
+          ok: 1,
+          objects: [{_id: 'stale_rest', type: 'creep', x: 1, y: 1}],
+          users: {},
+        };
+      },
+    },
+    dashboard: {
+      async getRoomTerrain(room, shard) {
+        return {shard, room, terrain: '0'.repeat(2500)};
+      },
+    },
+  });
+
+  const raceEvents = [];
+  const subRace = slowHub.subscribeRoom({
+    shard: 'shardX',
+    room: 'E45N33',
+    onEvent: evt => raceEvents.push(evt),
+  });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  wsClient.emitFrame('room:shardX/E45N33', {
+    gameTime: 300,
+    objects: {real1: {type: 'spawn', x: 20, y: 20}},
+  });
+  await new Promise(resolve => setTimeout(resolve, 55));
+  assert.equal(raceEvents.length, 1);
+  assert.equal(raceEvents[0].data.source, 'ws');
+  assert.equal(raceEvents[0].data.objects.stale_rest, undefined);
+  assert.equal(raceEvents[0].data.objects.real1.x, 20);
+
+  subRace.unsubscribe();
+  hub.close();
+  slowHub.close();
+});
+
+test('LiveRoomHub watchdog auto-resubscribes on silent WS channel and triggers wsClient.reconnect after max retries', async () => {
+  const wsClient = createFakeWsClient();
+  const hub = new LiveRoomHub({
+    wsClient,
+    defaultShard: 'shard2',
+    wsFirstFrameTimeoutMs: 30,
+    wsResubscribeDelayMs: 10,
+    maxWsResubscribeAttempts: 2,
+    dashboard: {
+      async getRoomTerrain(room, shard) {
+        return {shard, room, terrain: '0'.repeat(2500)};
+      },
+    },
+  });
+
+  const events = [];
+  const sub = hub.subscribeRoom({
+    shard: 'shard2',
+    room: 'E43N29',
+    onEvent: evt => events.push(evt),
+  });
+
+  // Wait past 1st timeout + resubscribe delay (30 + 10 = 40ms), before 2nd timeout
+  await new Promise(resolve => setTimeout(resolve, 55));
+  assert.equal(wsClient.subscribeCalls.filter(c => c === 'room:shard2/E43N29').length, 2);
+  assert.equal(wsClient.unsubscribeCalls.filter(c => c === 'room:shard2/E43N29').length, 1);
+  assert.equal(wsClient.reconnectCalls, 0);
+
+  // Wait past 2nd resubscribe AND final reconnect threshold (~30+10+30+35ms)
+  await new Promise(resolve => setTimeout(resolve, 110));
+  assert.equal(wsClient.subscribeCalls.filter(c => c === 'room:shard2/E43N29').length, 3);
+  assert.equal(wsClient.reconnectCalls, 1);
+
+  // Once WS frame arrives, no further reconnects occur
+  wsClient.emitFrame('room:shard2/E43N29', {
+    gameTime: 900,
+    objects: {sp1: {type: 'spawn', x: 25, y: 25}},
+  });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(wsClient.reconnectCalls, 1);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].event, 'room_snapshot');
+
+  sub.unsubscribe();
   hub.close();
 });

@@ -12,6 +12,31 @@ function makeHttpError(statusCode, message) {
   return err;
 }
 
+function normalizeRestRoomObjectsPayload(payload) {
+  const objectsMap = {};
+  const rawObjects = Array.isArray(payload?.objects) ? payload.objects : [];
+  for (const obj of rawObjects) {
+    if (!obj || typeof obj !== 'object') continue;
+    const id = obj._id;
+    if (typeof id === 'string' && id) {
+      objectsMap[id] = obj;
+    }
+  }
+  const users = payload?.users && typeof payload.users === 'object' && !Array.isArray(payload.users)
+    ? payload.users
+    : {};
+  return {
+    gameTime: Number.isFinite(Number(payload?.gameTime)) && payload?.gameTime !== null
+      ? Number(payload.gameTime)
+      : null,
+    objects: objectsMap,
+    users,
+    flags: '',
+    visual: '',
+    info: {},
+  };
+}
+
 export class LiveRoomHub {
   constructor({
     wsClient = null,
@@ -24,6 +49,11 @@ export class LiveRoomHub {
     maxActiveRoomStreams = 4,
     unsubscribeGraceMs = 4000,
     roomUnsubscribeGraceMs = 45_000,
+    roomCacheMaxEntries = 6,
+    roomCacheTtlMs = roomUnsubscribeGraceMs,
+    wsFirstFrameTimeoutMs = 12_000,
+    wsResubscribeDelayMs = 150,
+    maxWsResubscribeAttempts = 2,
     fetchImpl = globalThis.fetch,
     logger = console,
     now = () => Date.now(),
@@ -38,6 +68,11 @@ export class LiveRoomHub {
     this.maxActiveRoomStreams = maxActiveRoomStreams;
     this.unsubscribeGraceMs = unsubscribeGraceMs;
     this.roomUnsubscribeGraceMs = roomUnsubscribeGraceMs;
+    this.roomCacheMaxEntries = roomCacheMaxEntries;
+    this.roomCacheTtlMs = roomCacheTtlMs;
+    this.wsFirstFrameTimeoutMs = wsFirstFrameTimeoutMs;
+    this.wsResubscribeDelayMs = wsResubscribeDelayMs;
+    this.maxWsResubscribeAttempts = maxWsResubscribeAttempts;
     this.fetchImpl = fetchImpl;
     this.logger = logger;
     this.now = now;
@@ -51,6 +86,8 @@ export class LiveRoomHub {
 
     this.roomPools = new Map();
     this.roomClients = new Set();
+    this.roomSnapshotCache = new Map();
+    this.activeUpstreamRoomKey = null;
 
     this.badgeCache = new Map();
     this.badgeInflight = new Map();
@@ -401,8 +438,8 @@ export class LiveRoomHub {
     return null;
   }
 
-  #buildRoomSnapshotPayload(pool) {
-    return {
+  #buildRoomSnapshotPayload(pool, source = null) {
+    const payload = {
       shard: pool.shard,
       room: pool.room,
       gameTime: pool.state?.gameTime ?? null,
@@ -414,15 +451,229 @@ export class LiveRoomHub {
       info: pool.state?.info || {},
       selfUserId: this.#resolveSelfUserId(pool.shard),
     };
+    if (source) {
+      payload.source = source;
+    }
+    return payload;
   }
 
-  async #deliverInitialRoomSnapshot(pool, client) {
+  #pruneRoomSnapshotCache() {
+    if (this.roomCacheTtlMs <= 0 || this.roomCacheMaxEntries <= 0) {
+      this.roomSnapshotCache.clear();
+      return;
+    }
+    const nowMs = this.now();
+    for (const [key, entry] of this.roomSnapshotCache.entries()) {
+      if (nowMs - entry.cachedAt >= this.roomCacheTtlMs) {
+        this.roomSnapshotCache.delete(key);
+      }
+    }
+  }
+
+  #getRoomSnapshotCache(key) {
+    if (this.roomCacheTtlMs <= 0 || this.roomCacheMaxEntries <= 0) return null;
+    const entry = this.roomSnapshotCache.get(key);
+    if (!entry) return null;
+    if (this.now() - entry.cachedAt >= this.roomCacheTtlMs) {
+      this.roomSnapshotCache.delete(key);
+      return null;
+    }
+    this.roomSnapshotCache.delete(key);
+    this.roomSnapshotCache.set(key, entry);
+    return entry;
+  }
+
+  #setRoomSnapshotCache(key, entry) {
+    if (this.roomCacheTtlMs <= 0 || this.roomCacheMaxEntries <= 0) return;
+    if (this.roomSnapshotCache.has(key)) {
+      this.roomSnapshotCache.delete(key);
+    } else {
+      while (this.roomSnapshotCache.size >= this.roomCacheMaxEntries) {
+        const oldestKey = this.roomSnapshotCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.roomSnapshotCache.delete(oldestKey);
+      }
+    }
+    this.roomSnapshotCache.set(key, entry);
+  }
+
+  #savePoolToSnapshotCache(key, pool) {
+    if (!pool?.state) return;
+    this.#setRoomSnapshotCache(key, {
+      shard: pool.shard,
+      room: pool.room,
+      state: pool.state,
+      terrain: pool.terrain,
+      selfUserId: this.#resolveSelfUserId(pool.shard),
+      updatedAt: pool.updatedAt || new Date(this.now()).toISOString(),
+      cachedAt: this.now(),
+    });
+  }
+
+  #clearPoolTimers(pool) {
+    if (!pool) return;
+    if (pool.watchdogTimer) {
+      clearTimeout(pool.watchdogTimer);
+      pool.watchdogTimer = null;
+    }
+    if (pool.resubscribeTimer) {
+      clearTimeout(pool.resubscribeTimer);
+      pool.resubscribeTimer = null;
+    }
+  }
+
+  #detachUpstreamPool(key, pool) {
+    if (!pool) return;
+    this.#clearPoolTimers(pool);
+    try {
+      pool.wsUnsubscribe?.();
+    } catch {
+      // ignore
+    }
+    pool.wsUnsubscribe = null;
+    if (this.activeUpstreamRoomKey === key) {
+      this.activeUpstreamRoomKey = null;
+    }
+  }
+
+  #armRoomWatchdog(key, pool) {
+    this.#clearPoolTimers(pool);
+    if (
+      this.closed
+      || this.wsFirstFrameTimeoutMs <= 0
+      || !this.wsClient?.subscribeChannel
+      || this.activeUpstreamRoomKey !== key
+      || pool.wsFrameReceived
+      || pool.clients.size === 0
+    ) {
+      return;
+    }
+
+    pool.watchdogTimer = setTimeout(() => {
+      pool.watchdogTimer = null;
+      if (
+        this.closed
+        || this.activeUpstreamRoomKey !== key
+        || this.roomPools.get(key) !== pool
+        || pool.clients.size === 0
+        || pool.wsFrameReceived
+      ) {
+        return;
+      }
+
+      if (pool.wsResubscribeAttempts < this.maxWsResubscribeAttempts) {
+        pool.wsResubscribeAttempts++;
+        try {
+          pool.wsUnsubscribe?.();
+        } catch {
+          // ignore
+        }
+        pool.wsUnsubscribe = null;
+
+        const resubscribe = () => {
+          pool.resubscribeTimer = null;
+          if (
+            this.closed
+            || this.activeUpstreamRoomKey !== key
+            || this.roomPools.get(key) !== pool
+            || pool.clients.size === 0
+            || pool.wsFrameReceived
+          ) {
+            return;
+          }
+          if (this.wsClient?.subscribeChannel) {
+            pool.wsUnsubscribe = this.wsClient.subscribeChannel(pool.channel, frame => {
+              this.#handleRoomFrame(pool.shard, pool.room, frame);
+            });
+          }
+          this.#armRoomWatchdog(key, pool);
+        };
+
+        if (this.wsResubscribeDelayMs <= 0) {
+          resubscribe();
+        } else {
+          pool.resubscribeTimer = setTimeout(resubscribe, this.wsResubscribeDelayMs);
+          pool.resubscribeTimer.unref?.();
+        }
+        return;
+      }
+
+      if (!pool.wsReconnectAttempted && typeof this.wsClient?.reconnect === 'function') {
+        pool.wsReconnectAttempted = true;
+        this.logger?.warn?.(`LiveRoomHub WS first-frame timeout for ${key}; triggering WS reconnect`);
+        try {
+          this.wsClient.reconnect();
+        } catch (error) {
+          this.logger?.warn?.(`LiveRoomHub WS reconnect failed (${key}): ${error?.message || error}`);
+        }
+      }
+    }, this.wsFirstFrameTimeoutMs);
+    pool.watchdogTimer.unref?.();
+  }
+
+  #activateUpstreamRoom(key, pool) {
+    if (this.closed || !this.wsClient?.subscribeChannel || pool.clients.size === 0) return;
+
+    if (this.activeUpstreamRoomKey && this.activeUpstreamRoomKey !== key) {
+      const prevPool = this.roomPools.get(this.activeUpstreamRoomKey);
+      if (prevPool) {
+        this.#detachUpstreamPool(this.activeUpstreamRoomKey, prevPool);
+      } else {
+        this.activeUpstreamRoomKey = null;
+      }
+    }
+
+    if (this.activeUpstreamRoomKey === key && pool.wsUnsubscribe) {
+      if (!pool.wsFrameReceived && !pool.watchdogTimer && !pool.resubscribeTimer) {
+        this.#armRoomWatchdog(key, pool);
+      }
+      return;
+    }
+
+    this.activeUpstreamRoomKey = key;
+    pool.wsFrameReceived = false;
+    pool.wsResubscribeAttempts = 0;
+    pool.wsReconnectAttempted = false;
+    for (const c of pool.clients) {
+      c.hasAuthoritativeSnapshot = false;
+      c.authoritativePending = false;
+    }
+    pool.wsUnsubscribe = this.wsClient.subscribeChannel(pool.channel, frame => {
+      this.#handleRoomFrame(pool.shard, pool.room, frame);
+    });
+    this.#armRoomWatchdog(key, pool);
+  }
+
+  #promoteRemainingActiveRoom() {
+    const entries = [...this.roomPools.entries()];
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const [nextKey, nextPool] = entries[i];
+      if (nextPool.clients.size > 0) {
+        this.#activateUpstreamRoom(nextKey, nextPool);
+        return;
+      }
+    }
+  }
+
+  async #deliverAuthoritativeSnapshot(pool, client) {
     if (pool.terrainPromise) {
       await pool.terrainPromise;
     }
-    if (!client.active || !pool.state || client.hasSnapshot) return;
+    client.authoritativePending = false;
+    if (!client.active || !pool.state || !pool.wsFrameReceived || client.hasAuthoritativeSnapshot) return;
     client.hasSnapshot = true;
-    this.#safeEmit(client, 'room_snapshot', this.#buildRoomSnapshotPayload(pool));
+    client.hasAuthoritativeSnapshot = true;
+    this.#safeEmit(client, 'room_snapshot', this.#buildRoomSnapshotPayload(pool, 'ws'));
+  }
+
+  async #deliverNonAuthoritativeSnapshot(pool, client, source) {
+    if (pool.terrainPromise) {
+      await pool.terrainPromise;
+    }
+    client.snapshotPending = false;
+    if (!client.active || !pool.state || pool.wsFrameReceived || client.hasSnapshot) return;
+    client.hasSnapshot = true;
+    this.#safeEmit(client, 'room_snapshot', this.#buildRoomSnapshotPayload(pool, source));
   }
 
   #handleRoomFrame(shard, room, frame) {
@@ -431,18 +682,32 @@ export class LiveRoomHub {
     if (!pool) return;
 
     const delta = frame?.payload || {};
-    pool.state = applyRoomDelta(pool.state, delta);
     const receivedAt = frame?.receivedAt || new Date(this.now()).toISOString();
+    const isFirstWsFrame = !pool.wsFrameReceived;
+
+    if (isFirstWsFrame) {
+      pool.wsFrameReceived = true;
+      pool.wsResubscribeAttempts = 0;
+      pool.wsReconnectAttempted = false;
+      this.#clearPoolTimers(pool);
+      // Authoritative WS handover: start from clean state so no stale REST/warm objects linger
+      pool.state = applyRoomDelta(null, delta);
+    } else {
+      pool.state = applyRoomDelta(pool.state, delta);
+    }
+    pool.updatedAt = receivedAt;
+    this.#savePoolToSnapshotCache(key, pool);
 
     for (const client of [...pool.clients]) {
       if (!client.active) continue;
-      if (!client.hasSnapshot) {
+      if (!client.hasAuthoritativeSnapshot) {
         if (pool.terrainReady) {
           client.hasSnapshot = true;
-          this.#safeEmit(client, 'room_snapshot', this.#buildRoomSnapshotPayload(pool));
-        } else if (!client.snapshotPending) {
-          client.snapshotPending = true;
-          void this.#deliverInitialRoomSnapshot(pool, client);
+          client.hasAuthoritativeSnapshot = true;
+          this.#safeEmit(client, 'room_snapshot', this.#buildRoomSnapshotPayload(pool, 'ws'));
+        } else if (!client.authoritativePending) {
+          client.authoritativePending = true;
+          void this.#deliverAuthoritativeSnapshot(pool, client);
         }
         continue;
       }
@@ -458,40 +723,6 @@ export class LiveRoomHub {
     }
   }
 
-  #releaseRoomPool(key, pool, {force = false} = {}) {
-    if (pool.graceTimer) {
-      clearTimeout(pool.graceTimer);
-      pool.graceTimer = null;
-    }
-    if (!force && pool.clients.size > 0) return;
-    try {
-      pool.wsUnsubscribe?.();
-    } catch {
-      // ignore
-    }
-    pool.wsUnsubscribe = null;
-    this.roomPools.delete(key);
-  }
-
-  #evictIdleRoomPoolIfNeeded() {
-    while (this.roomPools.size >= this.maxActiveRoomStreams) {
-      let oldestKey = null;
-      let oldestPool = null;
-      let oldestIdleSince = Infinity;
-      for (const [k, p] of this.roomPools.entries()) {
-        if (p.clients.size > 0) continue;
-        const idleAt = p.idleSince ?? 0;
-        if (idleAt < oldestIdleSince) {
-          oldestIdleSince = idleAt;
-          oldestKey = k;
-          oldestPool = p;
-        }
-      }
-      if (!oldestKey || !oldestPool) break;
-      this.#releaseRoomPool(oldestKey, oldestPool, {force: true});
-    }
-  }
-
   subscribeRoom({shard = this.defaultShard, room, onEvent} = {}) {
     if (this.closed) throw makeHttpError(503, 'LiveRoomHub is closed');
     const resolvedShard = shard || this.defaultShard;
@@ -503,44 +734,77 @@ export class LiveRoomHub {
 
     const key = `${resolvedShard}/${room}`;
     let pool = this.roomPools.get(key);
+    let snapshotSource = 'ws';
+
     if (!pool) {
-      this.#evictIdleRoomPoolIfNeeded();
       if (this.roomPools.size >= this.maxActiveRoomStreams) {
         throw makeHttpError(429, `Too many active room streams (max ${this.maxActiveRoomStreams})`);
       }
+
+      const cachedSnapshot = this.#getRoomSnapshotCache(key);
       const channel = formatRoomChannel(resolvedShard, room);
       pool = {
         shard: resolvedShard,
         room,
         channel,
         clients: new Set(),
-        state: null,
-        terrain: null,
-        terrainReady: false,
+        state: cachedSnapshot?.state || null,
+        terrain: isValidTerrainString(cachedSnapshot?.terrain) ? cachedSnapshot.terrain : null,
+        terrainReady: isValidTerrainString(cachedSnapshot?.terrain),
         terrainPromise: null,
-        graceTimer: null,
-        idleSince: null,
+        updatedAt: cachedSnapshot?.updatedAt || null,
         wsUnsubscribe: null,
+        wsFrameReceived: false,
+        restInflight: false,
+        watchdogTimer: null,
+        resubscribeTimer: null,
+        wsResubscribeAttempts: 0,
+        wsReconnectAttempted: false,
       };
       this.roomPools.set(key, pool);
 
-      pool.terrainPromise = this.#loadTerrainForRoom(resolvedShard, room).then(terrain => {
-        pool.terrain = terrain;
-        pool.terrainReady = true;
-        return terrain;
-      });
-
-      if (this.wsClient?.subscribeChannel) {
-        pool.wsUnsubscribe = this.wsClient.subscribeChannel(channel, frame => {
-          this.#handleRoomFrame(resolvedShard, room, frame);
+      if (pool.terrainReady) {
+        pool.terrainPromise = Promise.resolve(pool.terrain);
+      } else {
+        pool.terrainPromise = this.#loadTerrainForRoom(resolvedShard, room).then(terrain => {
+          pool.terrain = terrain;
+          pool.terrainReady = true;
+          return terrain;
         });
       }
-    } else {
-      if (pool.graceTimer) {
-        clearTimeout(pool.graceTimer);
-        pool.graceTimer = null;
+
+      if (cachedSnapshot?.state) {
+        snapshotSource = 'cache';
+      } else if (this.api?.get) {
+        pool.restInflight = true;
+        void this.api.get('/api/game/room-objects', {room, shard: resolvedShard})
+          .then(async payload => {
+            pool.restInflight = false;
+            if (this.closed || this.roomPools.get(key) !== pool || pool.clients.size === 0 || pool.wsFrameReceived) {
+              return;
+            }
+            const restState = normalizeRestRoomObjectsPayload(payload);
+            if (pool.terrainPromise) {
+              await pool.terrainPromise;
+            }
+            if (this.closed || this.roomPools.get(key) !== pool || pool.clients.size === 0 || pool.wsFrameReceived) {
+              return;
+            }
+            pool.state = restState;
+            pool.updatedAt = new Date(this.now()).toISOString();
+            for (const c of [...pool.clients]) {
+              if (!c.active || c.hasSnapshot) continue;
+              c.hasSnapshot = true;
+              this.#safeEmit(c, 'room_snapshot', this.#buildRoomSnapshotPayload(pool, 'rest'));
+            }
+          })
+          .catch(error => {
+            pool.restInflight = false;
+            this.logger?.warn?.(`LiveRoomHub REST room-objects failed for ${key}: ${error?.message || error}`);
+          });
       }
-      pool.idleSince = null;
+    } else {
+      snapshotSource = pool.wsFrameReceived ? 'ws' : (pool.state ? 'rest' : 'ws');
     }
 
     const client = {
@@ -549,18 +813,32 @@ export class LiveRoomHub {
       onEvent,
       active: true,
       hasSnapshot: false,
+      hasAuthoritativeSnapshot: false,
       snapshotPending: false,
+      authoritativePending: false,
     };
     pool.clients.add(client);
     this.roomClients.add(client);
 
+    // Ensure this newly subscribed room strictly takes over the single active upstream WS channel
+    this.#activateUpstreamRoom(key, pool);
+
     if (pool.state) {
-      if (pool.terrainReady) {
+      if (pool.wsFrameReceived) {
+        if (pool.terrainReady) {
+          client.hasSnapshot = true;
+          client.hasAuthoritativeSnapshot = true;
+          this.#safeEmit(client, 'room_snapshot', this.#buildRoomSnapshotPayload(pool, 'ws'));
+        } else {
+          client.authoritativePending = true;
+          void this.#deliverAuthoritativeSnapshot(pool, client);
+        }
+      } else if (pool.terrainReady) {
         client.hasSnapshot = true;
-        this.#safeEmit(client, 'room_snapshot', this.#buildRoomSnapshotPayload(pool));
+        this.#safeEmit(client, 'room_snapshot', this.#buildRoomSnapshotPayload(pool, snapshotSource));
       } else {
         client.snapshotPending = true;
-        void this.#deliverInitialRoomSnapshot(pool, client);
+        void this.#deliverNonAuthoritativeSnapshot(pool, client, snapshotSource);
       }
     }
 
@@ -569,18 +847,15 @@ export class LiveRoomHub {
       client.active = false;
       this.roomClients.delete(client);
       pool.clients.delete(client);
-      if (pool.clients.size === 0 && !pool.graceTimer) {
-        if (this.roomUnsubscribeGraceMs <= 0) {
-          this.#releaseRoomPool(key, pool);
-        } else {
-          pool.idleSince = this.now();
-          pool.graceTimer = setTimeout(() => {
-            pool.graceTimer = null;
-            if (pool.clients.size === 0) {
-              this.#releaseRoomPool(key, pool);
-            }
-          }, this.roomUnsubscribeGraceMs);
-          pool.graceTimer.unref?.();
+      if (pool.clients.size === 0) {
+        if (pool.state) {
+          this.#savePoolToSnapshotCache(key, pool);
+        }
+        const wasUpstream = this.activeUpstreamRoomKey === key;
+        this.#detachUpstreamPool(key, pool);
+        this.roomPools.delete(key);
+        if (wasUpstream && !this.closed) {
+          this.#promoteRemainingActiveRoom();
         }
       }
     };
@@ -656,15 +931,18 @@ export class LiveRoomHub {
   }
 
   getStatus() {
+    this.#pruneRoomSnapshotCache();
     let mapVisualClients = 0;
     for (const pool of this.mapVisualPools.values()) {
       mapVisualClients += pool.clients.size;
     }
     const activeRooms = [];
-    const warmRooms = [];
     for (const [key, pool] of this.roomPools.entries()) {
       if (pool.clients.size > 0) activeRooms.push(key);
-      else warmRooms.push(key);
+    }
+    const warmRooms = [];
+    for (const key of this.roomSnapshotCache.keys()) {
+      if (!this.roomPools.has(key)) warmRooms.push(key);
     }
     return {
       wsAuthenticated: Boolean(this.wsClient?.authenticated),
@@ -672,6 +950,7 @@ export class LiveRoomHub {
       activeMapVisualChannels: this.mapVisualPools.size,
       activeRoomChannels: activeRooms.length,
       warmRoomChannels: warmRooms.length,
+      activeUpstreamRoom: this.activeUpstreamRoomKey,
       mapClients: this.mapClients.size,
       mapVisualClients,
       roomClients: this.roomClients.size,
@@ -706,17 +985,11 @@ export class LiveRoomHub {
       for (const c of pool.clients) c.active = false;
       pool.clients.clear();
     }
-    for (const pool of this.roomPools.values()) {
-      if (pool.graceTimer) {
-        clearTimeout(pool.graceTimer);
-        pool.graceTimer = null;
-      }
-      try {
-        pool.wsUnsubscribe?.();
-      } catch {
-        // ignore
-      }
+    for (const [key, pool] of this.roomPools.entries()) {
+      this.#detachUpstreamPool(key, pool);
     }
+    this.activeUpstreamRoomKey = null;
+    this.roomSnapshotCache.clear();
     this.mapPools.clear();
     this.mapVisualPools.clear();
     this.roomPools.clear();

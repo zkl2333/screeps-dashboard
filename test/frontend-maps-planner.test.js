@@ -10,13 +10,17 @@ import {
 } from '../frontend/lib/terrain-cache.js';
 import {buildRoomMapObjectIndex, describeRoomTile} from '../frontend/lib/room-map.js';
 import {
+  classifyRoomKindByName,
   computeFitRoomInViewportCamera,
+  computeParallelLinkOffsets,
   computeRoomBounds,
   computeRoomScreenRect,
   computeVisibleRoomsForLiveStream,
   EMPIRE_MAX_CELL_PX,
+  formatRoomStoreEnergy,
   formatWorldX,
   formatWorldY,
+  isEmpireLinkVisible,
   mergeEmpireShards,
   resolveInitialEmpireShard,
   resolveSeamlessZoomFocus,
@@ -270,4 +274,77 @@ test('seamless zoom state machine handles enter threshold, hysteresis band, cros
     canvasWidth: width,
     canvasHeight: height,
   }), 'E43N29');
+});
+
+test('classifyRoomKindByName and formatRoomStoreEnergy handle arbitrary rooms and storage/terminal energy', () => {
+  assert.equal(classifyRoomKindByName('E40N30'), 'highway');
+  assert.equal(classifyRoomKindByName('W0N10'), 'highway');
+  assert.equal(classifyRoomKindByName('E45N35'), 'center');
+  assert.equal(classifyRoomKindByName('E44N35'), 'sk');
+  assert.equal(classifyRoomKindByName('E46N33'), 'normal');
+
+  assert.equal(formatRoomStoreEnergy(null), '无');
+  assert.equal(formatRoomStoreEnergy(undefined), '无');
+  assert.equal(formatRoomStoreEnergy(null, true), '有');
+  assert.equal(formatRoomStoreEnergy(0), '0');
+  assert.equal(formatRoomStoreEnergy(850), '850');
+  assert.equal(formatRoomStoreEnergy(420_000), '420k');
+  assert.equal(formatRoomStoreEnergy(12_345), '12.3k');
+  assert.equal(formatRoomStoreEnergy(1_500_000), '1.5M');
+});
+
+test('computeParallelLinkOffsets filters visible layers, groups undirected pairs, and separates parallel links symmetrically', () => {
+  const rooms = {
+    E43N29: {roomName: 'E43N29', wx: 43, wy: -30},
+    E46N33: {roomName: 'E46N33', wx: 46, wy: -34},
+    E44N29: {roomName: 'E44N29', wx: 44, wy: -30},
+  };
+  const view = {offsetX: 0, offsetY: 0, cellPx: 50};
+  const allLayers = {remotes: true, expand: true, combat: true, orders: true};
+
+  assert.equal(isEmpireLinkVisible({kind: 'garrison'}, {combat: false}), false);
+  assert.equal(isEmpireLinkVisible({kind: 'garrison'}, {combat: true}), true);
+  assert.equal(isEmpireLinkVisible({kind: 'remote-active'}, {remotes: false}), false);
+  assert.equal(isEmpireLinkVisible({kind: 'shipment'}, {orders: true}), true);
+
+  // Two links between same pair (even in opposite directions!) must offset along canonical normal without overlapping
+  const links = [
+    {from: 'E46N33', to: 'E43N29', kind: 'combat-mission'},
+    {from: 'E43N29', to: 'E46N33', kind: 'garrison'},
+    {from: 'E43N29', to: 'E44N29', kind: 'remote-active'},
+  ];
+
+  const laidOut = computeParallelLinkOffsets({links, rooms, layers: allLayers, view});
+  assert.equal(laidOut.length, 3);
+
+  const pairLinks = laidOut.filter(item => item.groupSize === 2);
+  assert.equal(pairLinks.length, 2);
+  // Stable order: combat-mission before garrison
+  assert.equal(pairLinks[0].link.kind, 'combat-mission');
+  assert.equal(pairLinks[1].link.kind, 'garrison');
+  // Symmetric non-zero offsets
+  assert.ok(pairLinks[0].offsetPx < 0);
+  assert.ok(pairLinks[1].offsetPx > 0);
+  assert.equal(pairLinks[0].offsetPx, -pairLinks[1].offsetPx);
+  // Perpendicular separation between the two parallel lines equals spacingPx (cell=50 -> 50*0.08 = 4px)
+  const mid1x = (pairLinks[0].x1 + pairLinks[0].x2) / 2;
+  const mid1y = (pairLinks[0].y1 + pairLinks[0].y2) / 2;
+  const mid2x = (pairLinks[1].x1 + pairLinks[1].x2) / 2;
+  const mid2y = (pairLinks[1].y1 + pairLinks[1].y2) / 2;
+  const sep = Math.hypot(mid2x - mid1x, mid2y - mid1y);
+  assert.ok(Math.abs(sep - 4) < 1e-6);
+
+  // Single link on E43N29 <-> E44N29 has zero offset
+  const single = laidOut.find(item => item.groupSize === 1);
+  assert.equal(single.offsetPx, 0);
+
+  // Hiding combat collapses visible links to only remote-active (1 link)
+  const withoutCombat = computeParallelLinkOffsets({
+    links,
+    rooms,
+    layers: {...allLayers, combat: false},
+    view,
+  });
+  assert.equal(withoutCombat.length, 1);
+  assert.equal(withoutCombat[0].link.kind, 'remote-active');
 });

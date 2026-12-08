@@ -209,6 +209,33 @@ export class ScreepsWsClient {
     await this.#connect();
   }
 
+  reconnect() {
+    if (this.stopped || !this.enabled) return false;
+    this.#stopPing();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.reconnectAttempts = 0;
+    const socket = this.ws;
+    if (socket) {
+      this.ws = null;
+      this.connected = false;
+      this.authenticated = false;
+      if (!this.disconnectedSince) this.disconnectedSince = new Date().toISOString();
+      try {
+        socket.close(4000, 'reconnect');
+      } catch {
+        // ignore close errors
+      }
+      this.#emitState();
+      this.#scheduleReconnect();
+      return true;
+    }
+    void this.#connect();
+    return true;
+  }
+
   stop() {
     this.stopped = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
