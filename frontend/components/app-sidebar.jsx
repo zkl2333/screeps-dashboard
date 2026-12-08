@@ -64,22 +64,17 @@ export function AppSidebar({
   return (
     <Sidebar className="select-none">
       <SidebarHeader>
-        <div className="flex items-center gap-2.5 px-1 py-0.5">
-          <div className="grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-primary text-xs font-semibold tracking-tight text-primary-foreground">
-            SC
+        <div className="min-w-0 px-2 py-0.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-sm font-semibold tracking-tight text-sidebar-foreground">
+              帝国指挥台
+            </span>
+            <Badge variant={serverBadgeVariant(serverBadge.color)} className="shrink-0 px-1.5 py-0 text-[10px]">
+              {serverBadge.label}
+            </Badge>
           </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold tracking-tight text-sidebar-foreground">
-                帝国指挥台
-              </span>
-              <Badge variant={serverBadgeVariant(serverBadge.color)} className="shrink-0 px-1.5 py-0 text-[10px]">
-                {serverBadge.label}
-              </Badge>
-            </div>
-            <div className="truncate text-[11px] text-muted-foreground">
-              Screeps Command
-            </div>
+          <div className="truncate text-[11px] text-muted-foreground">
+            Screeps Command
           </div>
         </div>
       </SidebarHeader>
