@@ -21,9 +21,11 @@ import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {api} from '../lib/api.js';
 import {
   computeRoomBounds,
+  computeVisibleRoomsForLiveStream,
   formatWorldX,
   formatWorldY,
   KIND_LABELS,
+  LIVE_MAP_MIN_CELL_PX,
   mergeEmpireShards,
   resolveInitialEmpireShard,
   ROLE_META,
@@ -42,6 +44,7 @@ const MAX_CELL_PX = 140;
 
 const LAYER_CONFIG = [
   {id: 'terrain', label: '地形瓦片', color: '#475569'},
+  {id: 'liveUnits', label: '实时建筑与单位', color: '#22d3ee'},
   {id: 'owned', label: '己方主房', color: '#34d399'},
   {id: 'remotes', label: '外矿与连线', color: '#38bdf8'},
   {id: 'combat', label: '战情告警', color: '#fb7185'},
@@ -120,6 +123,75 @@ function drawMicroBuildings(ctx, detail, rx, ry, rw, rh) {
       ctx.beginPath();
       ctx.arc(x, y, Math.max(1.4, scaleX * 0.55), 0, Math.PI * 2);
       ctx.stroke();
+    }
+  }
+}
+
+function drawLiveRoomMap2Overlay(ctx, liveMap, selfUserId, rx, ry, rw, rh) {
+  if (!liveMap) return;
+  const scaleX = rw / 50;
+  const scaleY = rh / 50;
+  const tileW = Math.max(1, scaleX);
+  const tileH = Math.max(1, scaleY);
+
+  const drawTiles = (points, fillStyle, inset = 0) => {
+    if (!Array.isArray(points) || points.length === 0) return;
+    ctx.fillStyle = fillStyle;
+    const w = Math.max(1, tileW - inset * 2);
+    const h = Math.max(1, tileH - inset * 2);
+    for (const pt of points) {
+      if (!Array.isArray(pt) || pt.length < 2) continue;
+      ctx.fillRect(rx + pt[0] * scaleX + inset, ry + pt[1] * scaleY + inset, w, h);
+    }
+  };
+
+  const drawCircles = (points, fillStyle, radius, strokeStyle = null) => {
+    if (!Array.isArray(points) || points.length === 0) return;
+    ctx.fillStyle = fillStyle;
+    if (strokeStyle) {
+      ctx.strokeStyle = strokeStyle;
+      ctx.lineWidth = 1;
+    }
+    for (const pt of points) {
+      if (!Array.isArray(pt) || pt.length < 2) continue;
+      const cx = rx + (pt[0] + 0.5) * scaleX;
+      const cy = ry + (pt[1] + 0.5) * scaleY;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
+      if (strokeStyle) ctx.stroke();
+    }
+  };
+
+  drawTiles(liveMap.r, 'rgba(186, 196, 208, 0.55)', Math.min(0.45, tileW * 0.2));
+  drawTiles(liveMap.w, 'rgba(148, 163, 184, 0.85)', 0);
+  drawCircles(liveMap.s, '#facc15', Math.max(1.3, scaleX * 0.55));
+  drawCircles(liveMap.m, '#38bdf8', Math.max(1.3, scaleX * 0.55));
+  drawCircles(liveMap.p, '#c084fc', Math.max(1.4, scaleX * 0.6));
+  drawTiles(liveMap.pb, '#fb923c', 0);
+
+  if (Array.isArray(liveMap.c) && liveMap.c.length > 0) {
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 1.2;
+    const r = Math.max(1.5, scaleX * 0.6);
+    for (const pt of liveMap.c) {
+      if (!Array.isArray(pt) || pt.length < 2) continue;
+      ctx.beginPath();
+      ctx.arc(rx + (pt[0] + 0.5) * scaleX, ry + (pt[1] + 0.5) * scaleY, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  const users = liveMap.users;
+  if (users && typeof users === 'object') {
+    const unitR = Math.max(1.4, scaleX * 0.58);
+    for (const [uid, points] of Object.entries(users)) {
+      if (!Array.isArray(points) || points.length === 0) continue;
+      const isSelf = Boolean(selfUserId && uid === selfUserId);
+      const isNpc = uid === '2' || uid === '3';
+      const fill = isSelf ? '#34d399' : isNpc ? '#f59e0b' : '#fb7185';
+      const stroke = isSelf ? 'rgba(236, 253, 245, 0.9)' : 'rgba(8, 11, 17, 0.85)';
+      drawCircles(points, fill, unitR, stroke);
     }
   }
 }
@@ -221,6 +293,7 @@ export function EmpireMapView({
 
   const [layers, setLayers] = useState({
     terrain: true,
+    liveUnits: true,
     owned: true,
     remotes: true,
     combat: true,
@@ -231,6 +304,12 @@ export function EmpireMapView({
   });
 
   const [cellPxDisplay, setCellPxDisplay] = useState(DEFAULT_CELL_PX);
+  const [liveStreamStatus, setLiveStreamStatus] = useState({
+    mode: 'idle',
+    connected: false,
+    roomCount: 0,
+    wsAuthenticated: false,
+  });
 
   const viewportRef = useRef(null);
   const canvasRef = useRef(null);
@@ -249,6 +328,14 @@ export function EmpireMapView({
   snapshotRef.current = snapshot;
   const roomDetailsRef = useRef(roomDetailsMap);
   roomDetailsRef.current = roomDetailsMap;
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
+  const liveMapDataRef = useRef(new Map());
+  const selfUserIdRef = useRef(null);
+  const liveEventSourceRef = useRef(null);
+  const liveSubKeyRef = useRef('');
+  const liveDebounceTimerRef = useRef(null);
+  const liveRafRef = useRef(0);
   const snapshotReqIdRef = useRef(0);
   const detailReqIdRef = useRef(0);
   const fittedShardRef = useRef(null);
@@ -298,6 +385,146 @@ export function EmpireMapView({
     [snapshot],
   );
 
+  const scheduleLiveCanvasDraw = useCallback(() => {
+    if (liveRafRef.current) return;
+    liveRafRef.current = requestAnimationFrame(() => {
+      liveRafRef.current = 0;
+      drawRef.current?.();
+    });
+  }, []);
+
+  const closeLiveStream = useCallback((nextMode = 'idle') => {
+    if (liveDebounceTimerRef.current) {
+      clearTimeout(liveDebounceTimerRef.current);
+      liveDebounceTimerRef.current = null;
+    }
+    if (liveEventSourceRef.current) {
+      liveEventSourceRef.current.close();
+      liveEventSourceRef.current = null;
+    }
+    liveSubKeyRef.current = '';
+    setLiveStreamStatus(prev => (
+      prev.mode === nextMode && !prev.connected && prev.roomCount === 0
+        ? prev
+        : {mode: nextMode, connected: false, roomCount: 0, wsAuthenticated: false}
+    ));
+  }, []);
+
+  const syncLiveSubscription = useCallback(() => {
+    if (liveDebounceTimerRef.current) {
+      clearTimeout(liveDebounceTimerRef.current);
+      liveDebounceTimerRef.current = null;
+    }
+
+    if (!layersRef.current.liveUnits) {
+      closeLiveStream('paused');
+      return;
+    }
+
+    const view = viewRef.current;
+    if (view.cellPx < LIVE_MAP_MIN_CELL_PX) {
+      closeLiveStream('zoom_out');
+      return;
+    }
+
+    const shard = activeShardRef.current;
+    const snap = snapshotRef.current;
+    const vp = viewportRef.current;
+    if (!shard || !snap || !vp || vp.clientWidth <= RULER_LEFT || vp.clientHeight <= RULER_TOP) {
+      closeLiveStream('idle');
+      return;
+    }
+
+    const bounds = snap.meta?.bounds || computeRoomBounds(Object.values(snap.rooms || {}));
+    const rooms = computeVisibleRoomsForLiveStream({
+      bounds,
+      pan: view,
+      cellPx: view.cellPx,
+      canvasWidth: vp.clientWidth,
+      canvasHeight: vp.clientHeight,
+      rulerLeft: RULER_LEFT,
+      rulerTop: RULER_TOP,
+      maxRooms: 25,
+    });
+    if (rooms.length === 0) {
+      closeLiveStream('idle');
+      return;
+    }
+
+    const nextKey = `${shard}|${[...rooms].sort().join(',')}`;
+    if (nextKey === liveSubKeyRef.current && liveEventSourceRef.current) {
+      return;
+    }
+
+    liveDebounceTimerRef.current = setTimeout(() => {
+      liveDebounceTimerRef.current = null;
+      if (!layersRef.current.liveUnits || viewRef.current.cellPx < LIVE_MAP_MIN_CELL_PX) return;
+      if (activeShardRef.current !== shard) return;
+      if (typeof EventSource === 'undefined') return;
+
+      if (liveEventSourceRef.current) {
+        liveEventSourceRef.current.close();
+        liveEventSourceRef.current = null;
+      }
+
+      liveSubKeyRef.current = nextKey;
+      setLiveStreamStatus({
+        mode: 'connecting',
+        connected: false,
+        roomCount: rooms.length,
+        wsAuthenticated: false,
+      });
+
+      const streamUrl = `/api/live/map-stream?shard=${encodeURIComponent(shard)}&rooms=${encodeURIComponent(rooms.join(','))}`;
+      const es = new EventSource(streamUrl);
+      liveEventSourceRef.current = es;
+
+      const handleConnected = evt => {
+        if (liveEventSourceRef.current !== es) return;
+        try {
+          const payload = JSON.parse(evt.data);
+          if (payload?.selfUserId) selfUserIdRef.current = payload.selfUserId;
+          setLiveStreamStatus({
+            mode: 'active',
+            connected: true,
+            roomCount: Array.isArray(payload?.rooms) ? payload.rooms.length : rooms.length,
+            wsAuthenticated: Boolean(payload?.ws?.authenticated),
+          });
+        } catch {
+          // ignore invalid payload
+        }
+      };
+
+      const handleMapPayload = evt => {
+        if (liveEventSourceRef.current !== es) return;
+        try {
+          const payload = JSON.parse(evt.data);
+          if (!payload?.room || !payload?.map) return;
+          if (payload.selfUserId) selfUserIdRef.current = payload.selfUserId;
+          const evtShard = payload.shard || shard;
+          liveMapDataRef.current.set(`${evtShard}/${payload.room}`, payload.map);
+          if (evtShard === activeShardRef.current) {
+            scheduleLiveCanvasDraw();
+          }
+        } catch {
+          // ignore invalid payload
+        }
+      };
+
+      es.addEventListener('connected', handleConnected);
+      es.addEventListener('map_snapshot', handleMapPayload);
+      es.addEventListener('map_update', handleMapPayload);
+      es.onerror = () => {
+        if (liveEventSourceRef.current !== es) return;
+        setLiveStreamStatus(prev => (
+          prev.mode === 'paused' || prev.mode === 'zoom_out'
+            ? prev
+            : {...prev, connected: false, mode: 'reconnecting'}
+        ));
+      };
+    }, 350);
+  }, [closeLiveStream, scheduleLiveCanvasDraw]);
+
   const fitToBounds = useCallback((bounds, extraPad = 1.4) => {
     const vp = viewportRef.current;
     if (!vp || !bounds) return;
@@ -317,7 +544,8 @@ export function EmpireMapView({
     };
     setCellPxDisplay(nextCell);
     drawRef.current?.();
-  }, []);
+    syncLiveSubscription();
+  }, [syncLiveSubscription]);
 
   const fitToOwnedCluster = useCallback((snap) => {
     const targetSnap = snap ?? snapshotRef.current;
@@ -497,7 +725,8 @@ export function EmpireMapView({
       setCellPxDisplay(cell);
     }
     drawRef.current?.();
-  }, [snapshot]);
+    syncLiveSubscription();
+  }, [snapshot, syncLiveSubscription]);
 
   const zoomAt = useCallback((factor, pivotX, pivotY) => {
     const vp = viewportRef.current;
@@ -518,7 +747,8 @@ export function EmpireMapView({
     };
     setCellPxDisplay(nextCell);
     drawRef.current?.();
-  }, []);
+    syncLiveSubscription();
+  }, [syncLiveSubscription]);
 
   const drawCanvas = useCallback((pulsePhase = 0) => {
     const canvas = canvasRef.current;
@@ -685,8 +915,13 @@ export function EmpireMapView({
         ctx.fillRect(rx, ry, rw, rh);
       }
 
-      // Micro buildings on zoom
-      if (cell >= 24 && detail?.objects?.length) {
+      // Live roomMap2 overlay or static micro buildings on zoom
+      const liveMap = layers.liveUnits && cell >= LIVE_MAP_MIN_CELL_PX
+        ? liveMapDataRef.current.get(tileKey)
+        : null;
+      if (liveMap) {
+        drawLiveRoomMap2Overlay(ctx, liveMap, selfUserIdRef.current, rx, ry, rw, rh);
+      } else if (cell >= 24 && detail?.objects?.length) {
         drawMicroBuildings(ctx, detail, rx, ry, rw, rh);
       }
 
@@ -895,10 +1130,31 @@ export function EmpireMapView({
   useEffect(() => {
     const vp = viewportRef.current;
     if (!vp || typeof ResizeObserver === 'undefined') return undefined;
-    const ro = new ResizeObserver(() => drawRef.current?.());
+    const ro = new ResizeObserver(() => {
+      drawRef.current?.();
+      syncLiveSubscription();
+    });
     ro.observe(vp);
     return () => ro.disconnect();
-  }, []);
+  }, [syncLiveSubscription]);
+
+  useEffect(() => {
+    closeLiveStream(layers.liveUnits ? 'idle' : 'paused');
+    if (layers.liveUnits) {
+      syncLiveSubscription();
+    }
+    return () => {
+      closeLiveStream('idle');
+    };
+  }, [activeShard, snapshot, layers.liveUnits, syncLiveSubscription, closeLiveStream]);
+
+  useEffect(() => () => {
+    if (liveRafRef.current) {
+      cancelAnimationFrame(liveRafRef.current);
+      liveRafRef.current = 0;
+    }
+    closeLiveStream('idle');
+  }, [closeLiveStream]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1053,6 +1309,30 @@ export function EmpireMapView({
           <span className="text-muted-foreground">扩房候选 </span>
           <strong className="font-mono text-emerald-600 tabular-nums dark:text-emerald-400">{expandCandidates.length}</strong>
         </div>
+        {!layers.liveUnits ? (
+          <Badge variant="secondary" data-empire-live-status="paused">
+            实时流已暂停
+          </Badge>
+        ) : cellPxDisplay < LIVE_MAP_MIN_CELL_PX ? (
+          <Badge variant="outline" data-empire-live-status="zoom_out">
+            放大至 36px+ 开启实时单位
+          </Badge>
+        ) : liveStreamStatus.connected ? (
+          <Badge
+            variant={liveStreamStatus.wsAuthenticated ? 'success' : 'info'}
+            data-empire-live-status="active"
+          >
+            {liveStreamStatus.wsAuthenticated ? 'WS 实时中' : '实时流已连'} · {liveStreamStatus.roomCount} 房
+          </Badge>
+        ) : liveStreamStatus.mode === 'reconnecting' ? (
+          <Badge variant="warning" data-empire-live-status="reconnecting">
+            实时流重连中 · {liveStreamStatus.roomCount} 房
+          </Badge>
+        ) : (
+          <Badge variant="outline" data-empire-live-status={liveStreamStatus.mode}>
+            实时流待命
+          </Badge>
+        )}
         {snapshot?.meta?.gameTime != null && (
           <span className="ml-auto font-mono text-[11px] text-muted-foreground tabular-nums">
             {activeShard} · tick #{snapshot.meta.gameTime.toLocaleString('zh-CN')}
@@ -1095,6 +1375,7 @@ export function EmpireMapView({
                 viewRef.current.offsetX = dragRef.current.originX + dx;
                 viewRef.current.offsetY = dragRef.current.originY + dy;
                 drawRef.current?.();
+                syncLiveSubscription();
                 return;
               }
               const r = getRoomAtPointer(e.clientX, e.clientY);
@@ -1108,7 +1389,9 @@ export function EmpireMapView({
             onMouseUp={e => {
               const wasDrag = dragRef.current.moved;
               dragRef.current.active = false;
-              if (!wasDrag) {
+              if (wasDrag) {
+                syncLiveSubscription();
+              } else {
                 const r = getRoomAtPointer(e.clientX, e.clientY);
                 if (r) setSelectedRoom(r.roomName);
               }

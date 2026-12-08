@@ -20,6 +20,7 @@ import {encodeTerrainGrid} from '../src/planner/fixture.js';
 import {installScreepsRuntimeShim} from '../src/planner/runtime-shim.js';
 import {LeaderboardStore} from '../src/leaderboard/store.js';
 import {LeaderboardService} from '../src/leaderboard/service.js';
+import {LiveRoomHub} from '../src/live-room-hub.js';
 
 const artifactDir =
   process.env.SMOKE_ARTIFACT_DIR
@@ -374,6 +375,39 @@ const planSim = new PlanSimService({
   },
 });
 
+const liveChannelListeners = new Map();
+const mockWsClient = {
+  authenticated: true,
+  userId: USER_ID,
+  subscribeChannel(channel, fn) {
+    let set = liveChannelListeners.get(channel);
+    if (!set) {
+      set = new Set();
+      liveChannelListeners.set(channel, set);
+    }
+    set.add(fn);
+    return () => {
+      set.delete(fn);
+      if (set.size === 0) liveChannelListeners.delete(channel);
+    };
+  },
+  emitRoomMap(shard, room, payload) {
+    const channel = `roomMap2:${shard}/${room}`;
+    for (const fn of liveChannelListeners.get(channel) || []) {
+      fn({channel, payload, receivedAt: new Date().toISOString()});
+    }
+  },
+};
+
+const liveRoomHub = new LiveRoomHub({
+  wsClient: mockWsClient,
+  dashboard,
+  empireMap,
+  serverUrl: 'https://screeps.com',
+  defaultShard: 'shard2',
+  unsubscribeGraceMs: 0,
+});
+
 const httpServer = createHttpServer({
   publicDir: new URL('../dist/frontend/', import.meta.url),
   publicConfig: {serverName: 'main', serverUrl: 'https://screeps.com', defaultShard: 'shard2'},
@@ -385,6 +419,7 @@ const httpServer = createHttpServer({
   empireMap,
   planSim,
   leaderboard: leaderboardService,
+  liveRoomHub,
   getWsStatus: () => ({
     enabled: true,
     connected: true,
@@ -576,17 +611,49 @@ try {
   await page.locator('[data-strategy-tab="shards"]').click();
   await page.getByText('tick #78,497,170').waitFor({timeout: 10_000});
 
-  // View 4: Empire Map (Real Snapshot + Tile + Zoom + Layer Toggle + Jump to PlanSim)
+  // View 4: Empire Map (Real Snapshot + Tile + Zoom + Live roomMap2 SSE Overlay + Layer Toggle + Jump to PlanSim)
+  let empireSnapshotRequests = 0;
+  const countEmpireSnapshot = req => {
+    if (req.url().includes('/api/empire-map/snapshot')) empireSnapshotRequests++;
+  };
+  page.on('request', countEmpireSnapshot);
+
   await page.locator('[data-nav="empire-map"]').click();
   await page.locator('[data-view="empire-map"]').waitFor({timeout: 10_000});
   await page.locator('[data-empire-room-detail="E43N29"]').waitFor({timeout: 10_000});
   const zoomBefore = await page.locator('[data-empire-zoom-label="true"]').textContent();
   await page.locator('[data-empire-zoom="in"]').click();
+  await page.locator('[data-empire-zoom="in"]').click();
   const zoomAfter = await page.locator('[data-empire-zoom-label="true"]').textContent();
   assert.notEqual(zoomBefore, zoomAfter, 'Empire map zoom must update scale label');
+
+  // Wait for 350ms debounced /api/live/map-stream SSE connection
+  await page.locator('[data-empire-live-status="active"]').waitFor({timeout: 10_000});
+  const snapshotReqsAfterZoom = empireSnapshotRequests;
+
+  // Inject mock roomMap2 update for E43N29 and verify live units render without refetching snapshot
+  mockWsClient.emitRoomMap('shard2', 'E43N29', {
+    w: [[10, 10], [10, 11]],
+    r: [[24, 24], [24, 25], [25, 24]],
+    s: [[15, 15]],
+    c: [[20, 20]],
+    [USER_ID]: [[25, 25], [26, 25], [27, 25]],
+    '2': [[12, 12]],
+    enemy1: [[30, 30]],
+  });
+  await page.waitForTimeout(250);
+  assert.equal(empireSnapshotRequests, snapshotReqsAfterZoom, 'Live zoom/SSE updates must not refetch empire snapshot');
+
   await page.locator('[data-empire-layer="resources"]').click();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(200);
   await page.screenshot({path: join(artifactDir, 'shadcn-empire-map.png')});
+
+  // Toggle liveUnits off -> badge shows paused immediately
+  await page.locator('[data-empire-layer="liveUnits"]').click();
+  await page.locator('[data-empire-live-status="paused"]').waitFor({timeout: 5_000});
+  await page.locator('[data-empire-layer="liveUnits"]').click();
+  await page.locator('[data-empire-live-status="active"]').waitFor({timeout: 10_000});
+  page.off('request', countEmpireSnapshot);
 
   // Click "在规划器中模拟此房" to jump to View 5 (Plan Sim) with real RoomPlanGenerator!
   await page.locator('[data-empire-sim-room="E43N29"]').click();
@@ -716,6 +783,7 @@ try {
   throw err;
 } finally {
   await browser.close();
+  liveRoomHub.close();
   notifier.stop();
   await new Promise(resolve => httpServer.close(resolve));
   await new Promise(resolve => mockBark.close(resolve));

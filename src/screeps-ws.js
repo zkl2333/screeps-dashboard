@@ -72,6 +72,28 @@ export function parseScreepsWsFrame(rawText, defaultShard = 'shard0') {
         }];
       }
 
+      const roomMapMatch = channel.match(/^roomMap2:(?:([^/]+)\/)?([EW]\d+[NS]\d+)$/);
+      if (roomMapMatch) {
+        return [{
+          type: 'roomMap2',
+          channel,
+          shard: roomMapMatch[1] || defaultShard,
+          room: roomMapMatch[2],
+          payload,
+        }];
+      }
+
+      const roomMatch = channel.match(/^room:(?:([^/]+)\/)?([EW]\d+[NS]\d+)$/);
+      if (roomMatch) {
+        return [{
+          type: 'room',
+          channel,
+          shard: roomMatch[1] || defaultShard,
+          room: roomMatch[2],
+          payload,
+        }];
+      }
+
       return [{type: 'channel', channel, payload}];
     } catch {
       return [{type: 'unknown', raw: text}];
@@ -124,6 +146,43 @@ export class ScreepsWsClient {
     this.lastMessageAt = null;
     this.lastError = null;
     this.disconnectedSince = null;
+    this.channelListeners = new Map();
+  }
+
+  subscribeChannel(channel, listener) {
+    if (typeof channel !== 'string' || !channel.trim()) {
+      throw new Error('channel must be a non-empty string');
+    }
+    if (typeof listener !== 'function') {
+      throw new Error('listener must be a function');
+    }
+    const normalizedChannel = channel.trim();
+    let listeners = this.channelListeners.get(normalizedChannel);
+    const wasEmpty = !listeners || listeners.size === 0;
+    if (!listeners) {
+      listeners = new Set();
+      this.channelListeners.set(normalizedChannel, listeners);
+    }
+    listeners.add(listener);
+
+    if (wasEmpty && this.#isSocketReady()) {
+      this.#safeSend(`subscribe ${normalizedChannel}`);
+    }
+
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      const current = this.channelListeners.get(normalizedChannel);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) {
+        this.channelListeners.delete(normalizedChannel);
+        if (this.#isSocketReady()) {
+          this.#safeSend(`unsubscribe ${normalizedChannel}`);
+        }
+      }
+    };
   }
 
   async start() {
@@ -162,7 +221,37 @@ export class ScreepsWsClient {
       lastMessageAt: this.lastMessageAt,
       lastError: this.lastError,
       disconnectedSince: this.disconnectedSince,
+      subscribedChannels: this.channelListeners.size,
     };
+  }
+
+  #isSocketReady() {
+    if (!this.ws || !this.authenticated) return false;
+    return this.ws.readyState === undefined || this.ws.readyState === 1;
+  }
+
+  #safeSend(message) {
+    if (!this.ws) return false;
+    try {
+      this.ws.send(message);
+      return true;
+    } catch (error) {
+      this.logger.warn?.(`Screeps WS send failed: ${error.message}`);
+      return false;
+    }
+  }
+
+  #dispatchChannelFrame(frame, receivedAt) {
+    const listeners = this.channelListeners.get(frame.channel);
+    if (!listeners || listeners.size === 0) return;
+    const event = {...frame, receivedAt};
+    for (const listener of [...listeners]) {
+      try {
+        void listener(event);
+      } catch (error) {
+        this.logger.warn?.(`Screeps WS channel listener error (${frame.channel}): ${error?.message || error}`);
+      }
+    }
   }
 
   async #resolveUserId() {
@@ -222,6 +311,11 @@ export class ScreepsWsClient {
           this.lastError = null;
           socket.send(`subscribe user:${this.userId}/console`);
           socket.send(`subscribe user:${this.userId}/cpu`);
+          for (const [channel, listeners] of this.channelListeners.entries()) {
+            if (listeners.size > 0) {
+              this.#safeSend(`subscribe ${channel}`);
+            }
+          }
           this.#emitState();
         } else if (frame.type === 'auth_failed') {
           this.authenticated = false;
@@ -232,6 +326,8 @@ export class ScreepsWsClient {
           void this.onConsole?.({...frame, receivedAt: nowIso});
         } else if (frame.type === 'cpu') {
           void this.onCpu?.({...frame, receivedAt: nowIso});
+        } else if (frame.type === 'roomMap2' || frame.type === 'room' || frame.type === 'channel') {
+          this.#dispatchChannelFrame(frame, nowIso);
         }
       }
     };

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHttpServer} from '../src/http-server.js';
 import {DashboardService} from '../src/dashboard-service.js';
 import {SnapshotStore} from '../src/snapshot-store.js';
+import {LiveRoomHub} from '../src/live-room-hub.js';
 
 async function withServer(handler, extra = {}) {
   const server = createHttpServer({
@@ -85,5 +86,160 @@ test('serves /api/rooms/:room/terrain with SQLite cache hit/miss and validation'
     }, {dashboard, store});
   } finally {
     store.close();
+  }
+});
+
+async function readSseUntil(url, predicate, {timeoutMs = 2000} = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const events = [];
+  let buffer = '';
+  try {
+    const res = await fetch(url, {signal: controller.signal});
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type') || '', /text\/event-stream/);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, {stream: true});
+      let sepIndex;
+      while ((sepIndex = buffer.indexOf('\n\n')) !== -1) {
+        const block = buffer.slice(0, sepIndex);
+        buffer = buffer.slice(sepIndex + 2);
+        if (!block || block.startsWith(':')) continue;
+        let eventName = 'message';
+        let dataRaw = '';
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataRaw += line.slice(5).trim();
+        }
+        events.push({event: eventName, data: dataRaw ? JSON.parse(dataRaw) : null});
+        if (predicate(events)) {
+          controller.abort();
+          return events;
+        }
+      }
+    }
+    return events;
+  } catch (err) {
+    if (err.name === 'AbortError' && predicate(events)) {
+      return events;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+test('serves /api/live/map-stream, /api/live/room-stream, /api/live/badge, /api/live/status, and /api/system/status live field', async () => {
+  const listeners = new Map();
+  const wsClient = {
+    authenticated: true,
+    userId: 'u-live',
+    subscribeChannel(channel, fn) {
+      let set = listeners.get(channel);
+      if (!set) {
+        set = new Set();
+        listeners.set(channel, set);
+      }
+      set.add(fn);
+      return () => {
+        set.delete(fn);
+        if (set.size === 0) listeners.delete(channel);
+      };
+    },
+    emit(channel, payload) {
+      for (const fn of listeners.get(channel) || []) {
+        fn({channel, payload, receivedAt: '2026-12-08T00:00:00.000Z'});
+      }
+    },
+  };
+
+  const validTerrain = '0'.repeat(2500);
+  const liveRoomHub = new LiveRoomHub({
+    wsClient,
+    serverUrl: 'https://screeps.com',
+    defaultShard: 'shard2',
+    unsubscribeGraceMs: 0,
+    dashboard: {
+      async getRoomTerrain(room, shard) {
+        return {shard, room, terrain: validTerrain};
+      },
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: {get: () => 'image/svg+xml'},
+      async text() {
+        return '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>';
+      },
+    }),
+  });
+
+  try {
+    await withServer(async base => {
+      // Validation checks
+      assert.equal((await fetch(`${base}/api/live/map-stream?shard=bad&rooms=E1N1`)).status, 400);
+      assert.equal((await fetch(`${base}/api/live/map-stream?shard=shard2&rooms=`)).status, 400);
+      assert.equal((await fetch(`${base}/api/live/room-stream?shard=shard2&room=bad`)).status, 400);
+      assert.equal((await fetch(`${base}/api/live/badge?username=bad/name`)).status, 400);
+
+      // Badge proxy
+      const badgeRes = await fetch(`${base}/api/live/badge?username=Player_1`);
+      assert.equal(badgeRes.status, 200);
+      assert.match(badgeRes.headers.get('content-type') || '', /image\/svg\+xml/);
+      assert.match(badgeRes.headers.get('cache-control') || '', /max-age=3600/);
+      assert.match(await badgeRes.text(), /^<svg/);
+
+      // map-stream SSE
+      const mapPromise = readSseUntil(
+        `${base}/api/live/map-stream?shard=shard2&rooms=E43N29,E44N28`,
+        evts => evts.some(e => e.event === 'map_update'),
+      );
+      await new Promise(resolve => setTimeout(resolve, 25));
+      wsClient.emit('roomMap2:shard2/E43N29', {'u-live': [[25, 25]], s: [[10, 10]]});
+      const mapEvents = await mapPromise;
+      assert.equal(mapEvents[0].event, 'connected');
+      assert.deepEqual(mapEvents[0].data.rooms, ['E43N29', 'E44N28']);
+      assert.equal(mapEvents[0].data.selfUserId, 'u-live');
+      const mapUpdate = mapEvents.find(e => e.event === 'map_update');
+      assert.deepEqual(mapUpdate.data.map.users['u-live'], [[25, 25]]);
+
+      // room-stream SSE
+      const roomPromise = readSseUntil(
+        `${base}/api/live/room-stream?shard=shard2&room=E43N29`,
+        evts => evts.some(e => e.event === 'room_delta'),
+      );
+      await new Promise(resolve => setTimeout(resolve, 25));
+      wsClient.emit('room:shard2/E43N29', {
+        gameTime: 500,
+        objects: {c1: {type: 'creep', x: 20, y: 20}},
+      });
+      await new Promise(resolve => setTimeout(resolve, 15));
+      wsClient.emit('room:shard2/E43N29', {
+        gameTime: 501,
+        objects: {c1: {x: 21}},
+      });
+      const roomEvents = await roomPromise;
+      assert.equal(roomEvents[0].event, 'connected');
+      assert.equal(roomEvents[1].event, 'room_snapshot');
+      assert.equal(roomEvents[1].data.terrain, validTerrain);
+      assert.equal(roomEvents[2].event, 'room_delta');
+      assert.equal(roomEvents[2].data.gameTime, 501);
+
+      // Give server close handlers a moment to clean up
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const liveStatus = await fetch(`${base}/api/live/status`).then(r => r.json());
+      assert.equal(liveStatus.wsAuthenticated, true);
+      assert.equal(liveStatus.mapClients, 0);
+      assert.equal(liveStatus.roomClients, 0);
+
+      const sysStatus = await fetch(`${base}/api/system/status`).then(r => r.json());
+      assert.equal(sysStatus.live.wsAuthenticated, true);
+    }, {liveRoomHub});
+  } finally {
+    liveRoomHub.close();
   }
 });

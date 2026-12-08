@@ -94,3 +94,162 @@ test('ScreepsWsClient authenticates, subscribes to read-only channels, and dispa
 
   client.stop();
 });
+
+test('parseScreepsWsFrame parses roomMap2 and room frames with optional shard', () => {
+  const mapShard = parseScreepsWsFrame(
+    JSON.stringify(['roomMap2:shard2/E43N29', {w: [[1, 2]], r: [[3, 4]], u1: [[25, 25]]}]),
+  );
+  assert.deepEqual(mapShard, [{
+    type: 'roomMap2',
+    channel: 'roomMap2:shard2/E43N29',
+    shard: 'shard2',
+    room: 'E43N29',
+    payload: {w: [[1, 2]], r: [[3, 4]], u1: [[25, 25]]},
+  }]);
+
+  const mapDefault = parseScreepsWsFrame(
+    JSON.stringify(['roomMap2:W3N16', {s: [[10, 20]]}]),
+    'shardSeason',
+  );
+  assert.deepEqual(mapDefault, [{
+    type: 'roomMap2',
+    channel: 'roomMap2:W3N16',
+    shard: 'shardSeason',
+    room: 'W3N16',
+    payload: {s: [[10, 20]]},
+  }]);
+
+  const roomShard = parseScreepsWsFrame(
+    JSON.stringify(['room:shardX/E49N32', {gameTime: 100, objects: {id1: {x: 10, y: 12}}}]),
+  );
+  assert.deepEqual(roomShard, [{
+    type: 'room',
+    channel: 'room:shardX/E49N32',
+    shard: 'shardX',
+    room: 'E49N32',
+    payload: {gameTime: 100, objects: {id1: {x: 10, y: 12}}},
+  }]);
+
+  const roomDefault = parseScreepsWsFrame(
+    JSON.stringify(['room:E1N1', {gameTime: 55}]),
+    'shard3',
+  );
+  assert.deepEqual(roomDefault, [{
+    type: 'room',
+    channel: 'room:E1N1',
+    shard: 'shard3',
+    room: 'E1N1',
+    payload: {gameTime: 55},
+  }]);
+});
+
+test('ScreepsWsClient subscribeChannel manages refcounting, safe dispatch, and reconnect resubscribe', async () => {
+  const sockets = [];
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0; // CONNECTING
+      this.sent = [];
+      this.listeners = new Map();
+      sockets.push(this);
+      queueMicrotask(() => {
+        this.readyState = 1; // OPEN
+        this.emit('open', {});
+      });
+    }
+    addEventListener(type, fn) {
+      this.listeners.set(type, fn);
+    }
+    send(msg) {
+      this.sent.push(msg);
+      if (msg.startsWith('auth ')) {
+        this.emit('message', {data: 'auth ok'});
+      }
+    }
+    close() {
+      this.readyState = 3; // CLOSED
+      this.emit('close', {});
+    }
+    emit(type, payload) {
+      this.listeners.get(type)?.(payload);
+    }
+  }
+  FakeWebSocket.OPEN = 1;
+
+  const client = new ScreepsWsClient({
+    serverUrl: 'https://screeps.com',
+    token: 'tok',
+    userId: 'u1',
+    WebSocketImpl: FakeWebSocket,
+    pingIntervalMs: 0,
+    reconnectDelaysMs: [15],
+  });
+
+  // Subscribe before connect -> deferred until auth_ok
+  const preEvents = [];
+  const unsubPre = client.subscribeChannel('roomMap2:shard2/E43N29', frame => preEvents.push(frame));
+
+  await client.start();
+  await new Promise(resolve => setTimeout(resolve, 10));
+
+  const sock1 = sockets[0];
+  assert.deepEqual(sock1.sent, [
+    'auth tok',
+    'subscribe user:u1/console',
+    'subscribe user:u1/cpu',
+    'subscribe roomMap2:shard2/E43N29',
+  ]);
+
+  // Second listener on same channel should not send duplicate subscribe
+  const secondEvents = [];
+  const unsubSecond = client.subscribeChannel('roomMap2:shard2/E43N29', frame => secondEvents.push(frame));
+  // Throwing listener must not break other listeners
+  const unsubThrow = client.subscribeChannel('roomMap2:shard2/E43N29', () => {
+    throw new Error('listener boom');
+  });
+
+  assert.equal(sock1.sent.filter(m => m === 'subscribe roomMap2:shard2/E43N29').length, 1);
+
+  sock1.emit('message', {
+    data: JSON.stringify(['roomMap2:shard2/E43N29', {w: [[5, 5]]}]),
+  });
+  assert.equal(preEvents.length, 1);
+  assert.equal(secondEvents.length, 1);
+  assert.equal(preEvents[0].type, 'roomMap2');
+  assert.equal(preEvents[0].room, 'E43N29');
+
+  // Dynamic channel subscribed while connected
+  const roomEvents = [];
+  const unsubRoom = client.subscribeChannel('room:shard2/E43N29', frame => roomEvents.push(frame));
+  assert.ok(sock1.sent.includes('subscribe room:shard2/E43N29'));
+
+  sock1.emit('message', {
+    data: JSON.stringify(['room:shard2/E43N29', {gameTime: 42}]),
+  });
+  assert.equal(roomEvents.length, 1);
+  assert.equal(roomEvents[0].payload.gameTime, 42);
+
+  // Unsubscribing idempotently and refcounting down to 0 sends unsubscribe
+  unsubThrow();
+  unsubPre();
+  unsubPre(); // idempotent
+  assert.equal(sock1.sent.includes('unsubscribe roomMap2:shard2/E43N29'), false);
+  unsubSecond();
+  assert.equal(sock1.sent.includes('unsubscribe roomMap2:shard2/E43N29'), true);
+
+  // Simulate disconnect + reconnect: remaining active channel room:shard2/E43N29 must auto-resubscribe
+  sock1.close();
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(sockets.length, 2);
+  const sock2 = sockets[1];
+  assert.deepEqual(sock2.sent, [
+    'auth tok',
+    'subscribe user:u1/console',
+    'subscribe user:u1/cpu',
+    'subscribe room:shard2/E43N29',
+  ]);
+
+  unsubRoom();
+  assert.equal(sock2.sent.includes('unsubscribe room:shard2/E43N29'), true);
+  client.stop();
+});

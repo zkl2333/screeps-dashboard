@@ -30,12 +30,75 @@ export const STATUS_LABELS = Object.freeze({
   unknown: '未知',
 });
 
+export const LIVE_MAP_MIN_CELL_PX = 36;
+
 export function formatWorldX(wx) {
   return wx < 0 ? `W${-wx - 1}` : `E${wx}`;
 }
 
 export function formatWorldY(wy) {
   return wy < 0 ? `N${-wy - 1}` : `S${wy}`;
+}
+
+export function formatRoomName(wx, wy) {
+  return `${formatWorldX(wx)}${formatWorldY(wy)}`;
+}
+
+export function computeVisibleRoomsForLiveStream({
+  bounds = null,
+  pan = {offsetX: 0, offsetY: 0},
+  cellPx = 0,
+  canvasWidth = 0,
+  canvasHeight = 0,
+  rulerLeft = 42,
+  rulerTop = 26,
+  maxRooms = 25,
+} = {}) {
+  if (!Number.isFinite(cellPx) || cellPx <= 0) return [];
+  if (!Number.isFinite(canvasWidth) || !Number.isFinite(canvasHeight)) return [];
+  if (canvasWidth <= rulerLeft || canvasHeight <= rulerTop) return [];
+  const cap = Math.max(0, Math.floor(maxRooms));
+  if (cap === 0) return [];
+
+  const offsetX = Number.isFinite(pan?.offsetX) ? pan.offsetX : (Number.isFinite(pan?.x) ? pan.x : 0);
+  const offsetY = Number.isFinite(pan?.offsetY) ? pan.offsetY : (Number.isFinite(pan?.y) ? pan.y : 0);
+
+  let minVisWx = Math.floor((rulerLeft - offsetX) / cellPx);
+  let maxVisWx = Math.floor((canvasWidth - offsetX - 1e-6) / cellPx);
+  let minVisWy = Math.floor((rulerTop - offsetY) / cellPx);
+  let maxVisWy = Math.floor((canvasHeight - offsetY - 1e-6) / cellPx);
+
+  const worldMinX = Number.isFinite(bounds?.minX) ? Math.max(-100, Math.floor(bounds.minX)) : -70;
+  const worldMaxX = Number.isFinite(bounds?.maxX) ? Math.min(100, Math.floor(bounds.maxX)) : 70;
+  const worldMinY = Number.isFinite(bounds?.minY) ? Math.max(-100, Math.floor(bounds.minY)) : -70;
+  const worldMaxY = Number.isFinite(bounds?.maxY) ? Math.min(100, Math.floor(bounds.maxY)) : 70;
+
+  minVisWx = Math.max(minVisWx, worldMinX);
+  maxVisWx = Math.min(maxVisWx, worldMaxX);
+  minVisWy = Math.max(minVisWy, worldMinY);
+  maxVisWy = Math.min(maxVisWy, worldMaxY);
+
+  if (minVisWx > maxVisWx || minVisWy > maxVisWy) return [];
+
+  const centerScreenX = rulerLeft + (canvasWidth - rulerLeft) / 2;
+  const centerScreenY = rulerTop + (canvasHeight - rulerTop) / 2;
+  const centerWx = (centerScreenX - offsetX) / cellPx;
+  const centerWy = (centerScreenY - offsetY) / cellPx;
+
+  const candidates = [];
+  for (let wx = minVisWx; wx <= maxVisWx; wx++) {
+    for (let wy = minVisWy; wy <= maxVisWy; wy++) {
+      const dx = wx + 0.5 - centerWx;
+      const dy = wy + 0.5 - centerWy;
+      candidates.push({
+        roomName: formatRoomName(wx, wy),
+        distSq: dx * dx + dy * dy,
+      });
+    }
+  }
+
+  candidates.sort((a, b) => a.distSq - b.distSq || a.roomName.localeCompare(b.roomName));
+  return candidates.slice(0, cap).map(item => item.roomName);
 }
 
 export function mergeEmpireShards(snapshotShards = [], overviewShards = [], options = {}) {

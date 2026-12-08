@@ -18,6 +18,7 @@ import {isSeasonServerConfig} from './screeps-routing.js';
 import {LeaderboardStore} from './leaderboard/store.js';
 import {LeaderboardSampler} from './leaderboard/sampler.js';
 import {LeaderboardService} from './leaderboard/service.js';
+import {LiveRoomHub} from './live-room-hub.js';
 
 const config = loadConfig();
 const hubConfig = loadHubConfig();
@@ -175,6 +176,15 @@ const leaderboard = new LeaderboardService({
   fallbackMe: 'zkl2333',
 });
 
+const liveRoomHub = new LiveRoomHub({
+  wsClient,
+  api,
+  dashboard,
+  empireMap,
+  serverUrl: config.serverUrl,
+  defaultShard: config.defaultShard,
+});
+
 const port = Number(process.env.PORT || 3100);
 const host = process.env.HOST || '0.0.0.0';
 const server = createHttpServer({
@@ -188,6 +198,7 @@ const server = createHttpServer({
   empireMap,
   planSim,
   leaderboard,
+  liveRoomHub,
   getWsStatus: () => wsClient.getStatus(),
   getPollerStatus: () => poller.getStatus(),
   getSamplerStatus: () => ({lastError: sampler.getLastError()}),
@@ -213,6 +224,7 @@ function shutdown() {
   leaderboardSampler.stop();
   watchdog.stop();
   poller.stop();
+  liveRoomHub.close();
   wsClient.stop();
   notifier.stop();
   server.close(() => {

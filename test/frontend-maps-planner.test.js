@@ -11,6 +11,7 @@ import {
 import {buildRoomMapObjectIndex, describeRoomTile} from '../frontend/lib/room-map.js';
 import {
   computeRoomBounds,
+  computeVisibleRoomsForLiveStream,
   formatWorldX,
   formatWorldY,
   mergeEmpireShards,
@@ -103,6 +104,49 @@ test('empire-map-helpers formats world coordinates and merges shard lists', () =
 
   const bounds = computeRoomBounds([{wx: -2, wy: 3}, {wx: 5, wy: -4}]);
   assert.deepEqual(bounds, {minX: -2, maxX: 5, minY: -4, maxY: 3});
+});
+
+test('computeVisibleRoomsForLiveStream sorts visible bounded rooms by distance from viewport center and caps at maxRooms', () => {
+  // Viewport 442x426 with rulerLeft=42, rulerTop=26 -> drawable area 400x400
+  // cellPx = 50 -> 8x8 rooms visible; center at wx=0.5, wy=0.5 (E0S0)
+  // offsetX = 42 + 200 - 0.5*50 = 217, offsetY = 26 + 200 - 0.5*50 = 201
+  const rooms = computeVisibleRoomsForLiveStream({
+    bounds: {minX: -10, maxX: 10, minY: -10, maxY: 10},
+    pan: {offsetX: 217, offsetY: 201},
+    cellPx: 50,
+    canvasWidth: 442,
+    canvasHeight: 426,
+    rulerLeft: 42,
+    rulerTop: 26,
+    maxRooms: 5,
+  });
+
+  assert.equal(rooms.length, 5);
+  assert.equal(rooms[0], 'E0S0');
+  // 4 orthogonal neighbors at distance 1: W0S0, E1S0, E0N0, E0S1
+  assert.deepEqual(new Set(rooms.slice(1, 5)), new Set(['W0S0', 'E1S0', 'E0N0', 'E0S1']));
+
+  // Respects tight bounds so empty void outside bounds is excluded
+  const bounded = computeVisibleRoomsForLiveStream({
+    bounds: {minX: 0, maxX: 1, minY: 0, maxY: 0},
+    pan: {offsetX: 217, offsetY: 201},
+    cellPx: 50,
+    canvasWidth: 442,
+    canvasHeight: 426,
+    rulerLeft: 42,
+    rulerTop: 26,
+    maxRooms: 25,
+  });
+  assert.deepEqual(bounded, ['E0S0', 'E1S0']);
+
+  // Returns empty on invalid dimensions
+  assert.deepEqual(computeVisibleRoomsForLiveStream({
+    bounds: {minX: 0, maxX: 1, minY: 0, maxY: 1},
+    pan: {offsetX: 0, offsetY: 0},
+    cellPx: 0,
+    canvasWidth: 400,
+    canvasHeight: 400,
+  }), []);
 });
 
 test('plan-sim-helpers builds tile tag index, presets, and room validation', () => {

@@ -24,6 +24,87 @@ function sendJson(response, status, value, extraHeaders = {}) {
   response.end(JSON.stringify(value));
 }
 
+function sendSvg(response, status, svgText) {
+  response.writeHead(status, {
+    'Content-Type': 'image/svg+xml; charset=utf-8',
+    'Cache-Control': 'public, max-age=3600',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  response.end(svgText);
+}
+
+function startLiveSseStream(request, response, liveSseClosers, subscribeFn, buildConnectedPayload) {
+  const buffered = [];
+  let sseReady = false;
+  let closed = false;
+  let cleanupRef = () => {};
+
+  const writeSseEvent = (event, data) => {
+    if (closed) return;
+    try {
+      response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    } catch {
+      cleanupRef();
+    }
+  };
+
+  const sub = subscribeFn(({event, data}) => {
+    if (!sseReady) {
+      buffered.push({event, data});
+      return;
+    }
+    writeSseEvent(event, data);
+  });
+
+  response.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+  });
+  response.write(`event: connected\ndata: ${JSON.stringify(buildConnectedPayload(sub))}\n\n`);
+  sseReady = true;
+  for (const item of buffered) {
+    writeSseEvent(item.event, item.data);
+  }
+  buffered.length = 0;
+
+  const keepalive = setInterval(() => {
+    if (closed) return;
+    try {
+      response.write(': keepalive\n\n');
+    } catch {
+      cleanupRef();
+    }
+  }, 15_000);
+  keepalive.unref?.();
+
+  const cleanupAndEnd = () => {
+    cleanupRef();
+    try {
+      response.end();
+    } catch {
+      // ignore
+    }
+  };
+
+  cleanupRef = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(keepalive);
+    liveSseClosers.delete(cleanupAndEnd);
+    try {
+      sub.unsubscribe();
+    } catch {
+      // ignore
+    }
+  };
+
+  liveSseClosers.add(cleanupAndEnd);
+  request.on('close', cleanupRef);
+  response.on('close', cleanupRef);
+  response.on('error', cleanupRef);
+}
+
 function sendPng(response, status, pngBuffer) {
   response.writeHead(status, {
     'Content-Type': 'image/png',
@@ -126,6 +207,7 @@ export function createHttpServer({
   empireMap = null,
   planSim = null,
   leaderboard = null,
+  liveRoomHub = null,
   getWsStatus = null,
   getPollerStatus = null,
   getSamplerStatus = null,
@@ -134,6 +216,7 @@ export function createHttpServer({
   onOverview,
 }) {
   const root = resolve(fileURLToPath(publicDir));
+  const liveSseClosers = new Set();
   let cache;
 
   const server = createServer(async (request, response) => {
@@ -400,11 +483,70 @@ export function createHttpServer({
         }
       }
 
+      if (path === '/api/live/map-stream') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'}, {Allow: 'GET'});
+        if (!liveRoomHub) return sendJson(response, 503, {error: 'Live room service unavailable'});
+        const shard = url.searchParams.get('shard') || publicConfig.defaultShard;
+        const rawRooms = url.searchParams.get('rooms') || '';
+        const rooms = rawRooms.split(',').map(item => item.trim()).filter(Boolean);
+        startLiveSseStream(
+          request,
+          response,
+          liveSseClosers,
+          onEvent => liveRoomHub.subscribeMapRooms({shard, rooms, onEvent}),
+          sub => ({
+            shard: sub.shard,
+            rooms: sub.rooms,
+            truncated: sub.truncated,
+            ws: getWsStatus?.() || null,
+            selfUserId: liveRoomHub.wsClient?.userId || null,
+            time: new Date().toISOString(),
+          }),
+        );
+        return;
+      }
+
+      if (path === '/api/live/room-stream') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'}, {Allow: 'GET'});
+        if (!liveRoomHub) return sendJson(response, 503, {error: 'Live room service unavailable'});
+        const shard = url.searchParams.get('shard') || publicConfig.defaultShard;
+        const room = (url.searchParams.get('room') || '').trim();
+        startLiveSseStream(
+          request,
+          response,
+          liveSseClosers,
+          onEvent => liveRoomHub.subscribeRoom({shard, room, onEvent}),
+          sub => ({
+            shard: sub.shard,
+            room: sub.room,
+            ws: getWsStatus?.() || null,
+            selfUserId: liveRoomHub.wsClient?.userId || null,
+            time: new Date().toISOString(),
+          }),
+        );
+        return;
+      }
+
+      if (path === '/api/live/badge') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'}, {Allow: 'GET'});
+        if (!liveRoomHub) return sendJson(response, 503, {error: 'Live room service unavailable'});
+        const username = url.searchParams.get('username') || '';
+        const svg = await liveRoomHub.getUserBadgeSvg(username);
+        return sendSvg(response, 200, svg);
+      }
+
+      if (path === '/api/live/status') {
+        if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'}, {Allow: 'GET'});
+        if (!liveRoomHub) return sendJson(response, 503, {error: 'Live room service unavailable'});
+        return sendJson(response, 200, liveRoomHub.getStatus());
+      }
+
       if (path === '/api/system/status') {
         if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
         return sendJson(response, 200, {
           config: publicHubConfig,
           ws: getWsStatus?.() || null,
+          live: liveRoomHub ? liveRoomHub.getStatus() : null,
           poller: getPollerStatus?.() || null,
           sampler: getSamplerStatus?.() || null,
           leaderboard: getLeaderboardStatus?.() || null,
@@ -448,6 +590,9 @@ export function createHttpServer({
 
   server.on('close', () => {
     sseHub.closeAll();
+    for (const closeFn of [...liveSseClosers]) {
+      closeFn();
+    }
   });
 
   return server;
