@@ -51,7 +51,7 @@ export class LiveRoomHub {
     roomUnsubscribeGraceMs = 45_000,
     roomCacheMaxEntries = 6,
     roomCacheTtlMs = roomUnsubscribeGraceMs,
-    wsFirstFrameTimeoutMs = 12_000,
+    wsFirstFrameTimeoutMs = 25_000,
     wsResubscribeDelayMs = 150,
     maxWsResubscribeAttempts = 2,
     fetchImpl = globalThis.fetch,
