@@ -39,6 +39,7 @@ export const STORAGE_TABLE_LABELS = {
   mute_rules: '静默规则表',
   metrics_points: '历史指标表',
   room_snapshots: '房间快照表',
+  leaderboard_snapshots: '竞速快照表',
 };
 
 export const LEVEL_LABELS = {

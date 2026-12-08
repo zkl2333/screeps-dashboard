@@ -9,6 +9,7 @@ import {EmpireMapView} from '../components/empire-map-view.jsx';
 import {PlanSimView} from '../components/plan-sim-view.jsx';
 import {ConsoleView} from '../components/console-view.jsx';
 import {TrendsView} from '../components/trends-view.jsx';
+import {LeaderboardRaceView} from '../components/leaderboard-race-view.jsx';
 import {RoomDetailDrawer} from '../components/room-detail-drawer.jsx';
 import {CommandPalette} from '../components/command-palette.jsx';
 import {useDashboard} from '../hooks/use-dashboard.js';
@@ -114,7 +115,7 @@ export function DashboardPage() {
         document.activeElement?.isContentEditable;
       if (editable || cmdOpen) return;
 
-      if (['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
+      if (['1', '2', '3', '4', '5', '6', '7', '8'].includes(e.key)) {
         const target = NAV_ITEMS[Number(e.key) - 1];
         if (target) {
           e.preventDefault();
@@ -157,6 +158,7 @@ export function DashboardPage() {
   const sidebarProps = {
     activeView,
     onSelectView: setActiveView,
+    serverConfig: config,
     unackedTotal: alertsState.summary?.unackedTotal || 0,
     unackedCritical: alertsState.summary?.unackedByLevel?.critical || 0,
     heartbeats: heartbeats.shards,
@@ -177,6 +179,7 @@ export function DashboardPage() {
             onOpenCommandPalette={() => setCmdOpen(true)}
             theme={theme}
             onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
+            serverConfig={config}
           />
         }
         topbar={
@@ -194,6 +197,7 @@ export function DashboardPage() {
             onOpenCommandPalette={() => setCmdOpen(true)}
             theme={theme}
             onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
+            serverConfig={config}
           />
         }
         mobileBottomNav={
@@ -277,6 +281,13 @@ export function DashboardPage() {
             shards={shards}
             rooms={overview?.rooms || []}
             selectedShard={selectedShard}
+          />
+        )}
+
+        {activeView === 'leaderboard' && (
+          <LeaderboardRaceView
+            meHint={overview?.account?.username || null}
+            serverConfig={config}
           />
         )}
       </SidebarLayout>

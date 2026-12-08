@@ -7,6 +7,7 @@ import {
   MapIcon,
   ShieldCheckIcon,
   ShieldExclamationIcon,
+  TrophyIcon,
   ViewfinderCircleIcon,
 } from '@heroicons/react/20/solid';
 import {Badge} from './catalyst/badge.jsx';
@@ -21,6 +22,7 @@ import {
   SidebarSection,
 } from './catalyst/sidebar.jsx';
 import {formatBytes} from '../lib/format.js';
+import {getServerBadgeMeta, resolveServerKind} from '../lib/leaderboard-helpers.js';
 import {cn} from '../lib/utils.js';
 
 export const NAV_ITEMS = [
@@ -31,12 +33,14 @@ export const NAV_ITEMS = [
   {id: 'plan-sim', label: '房间规划', shortLabel: '规划', kbd: '5', icon: MapIcon},
   {id: 'console', label: '实时终端', shortLabel: '终端', kbd: '6', icon: CommandLineIcon},
   {id: 'trends', label: '趋势与系统', shortLabel: '趋势', kbd: '7', icon: ChartBarSquareIcon},
+  {id: 'leaderboard', label: '竞速排行', shortLabel: '竞速', kbd: '8', icon: TrophyIcon},
 ];
 
 export function AppSidebar({
   activeView,
   onSelectView,
   onNavigate,
+  serverConfig = null,
   unackedTotal = 0,
   unackedCritical = 0,
   heartbeats = [],
@@ -46,6 +50,8 @@ export function AppSidebar({
   const healthyShards = heartbeats.filter(h => h.state === 'healthy').length;
   const totalShards = heartbeats.length;
   const wsOnline = Boolean(wsStatus?.authenticated);
+  const serverKind = resolveServerKind(serverConfig);
+  const serverBadge = getServerBadgeMeta(serverKind);
 
   return (
     <Sidebar className="select-none">
@@ -54,9 +60,14 @@ export function AppSidebar({
           <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-zinc-950 text-xs font-semibold tracking-tight text-white ring-1 ring-zinc-950/10 dark:bg-white/10 dark:ring-white/15">
             SC
           </div>
-          <div className="min-w-0">
-            <div className="truncate text-sm/5 font-semibold text-zinc-950 dark:text-white">
-              帝国指挥台
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-sm/5 font-semibold text-zinc-950 dark:text-white">
+                帝国指挥台
+              </span>
+              <Badge color={serverBadge.color} className="shrink-0 text-[10px]/4">
+                {serverBadge.label}
+              </Badge>
             </div>
             <div className="truncate text-xs/4 text-zinc-500 dark:text-zinc-400">
               Screeps Command

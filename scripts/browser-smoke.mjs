@@ -18,6 +18,8 @@ import {encodeTerrainToPng} from '../src/empire-map/terrain-png.js';
 import {PlanSimService} from '../src/planner/service.js';
 import {encodeTerrainGrid} from '../src/planner/fixture.js';
 import {installScreepsRuntimeShim} from '../src/planner/runtime-shim.js';
+import {LeaderboardStore} from '../src/leaderboard/store.js';
+import {LeaderboardService} from '../src/leaderboard/service.js';
 
 const artifactDir =
   process.env.SMOKE_ARTIFACT_DIR
@@ -119,6 +121,7 @@ const tempDir = mkdtempSync(join(tmpdir(), 'screeps-ui-smoke-'));
 const dbPath = join(tempDir, 'dashboard.sqlite');
 const snapshotStore = new SnapshotStore(dbPath);
 const alertStore = new AlertStore({db: snapshotStore.db, path: dbPath});
+const leaderboardStore = new LeaderboardStore({db: snapshotStore.db, path: dbPath});
 const sseHub = createSseHub();
 
 // Mock Bark Server
@@ -177,6 +180,48 @@ for (let i = 5; i >= 0; i--) {
     {shard: 'shard2', scope: 'room', target: 'E43N29', metric: 'energy_available', value: 350 - i * 5, recordedAt: ts},
   ]);
 }
+
+// Seed multi-frame season leaderboard snapshots for View 8 (竞速排行)
+const RACE_PLAYERS = [
+  {userId: 'race-1', username: 'Kalgen', rank: 1, base: 16_800_000, rate: 395},
+  {userId: 'race-2', username: 'Xerxes_2', rank: 2, base: 13_000_000, rate: 165},
+  {userId: 'race-3', username: 'Harabi', rank: 3, base: 12_850_000, rate: 148},
+  {userId: 'race-4', username: 'DroidFreak', rank: 4, base: 12_500_000, rate: 112},
+  {userId: 'race-5', username: 'Elrohim', rank: 5, base: 11_900_000, rate: 96},
+  {userId: 'race-6', username: 'ExtraRacer', rank: 6, base: 10_400_000, rate: 138},
+  {userId: USER_ID, username: 'TheLastPiece', rank: 9, base: 9_350_000, rate: 142},
+];
+
+const runningScores = RACE_PLAYERS.map(p => p.base);
+for (let i = 11; i >= 0; i--) {
+  const ts = new Date(NOW - i * 600_000).toISOString();
+  const gameTime = 154_335 - i * 180;
+  const frameIdx = 11 - i;
+  if (frameIdx > 0) {
+    RACE_PLAYERS.forEach((p, idx) => {
+      runningScores[idx] += Math.round(180 * Math.max(20, p.rate + Math.sin(frameIdx * 0.7 + idx) * 28));
+    });
+  }
+  leaderboardStore.saveSnapshot({
+    serverKind: 'season',
+    mode: 'world',
+    season: '2026-12',
+    collectedAt: ts,
+    gameTime,
+    entries: RACE_PLAYERS.map((p, idx) => ({
+      userId: p.userId,
+      username: p.username,
+      rank: p.rank,
+      score: runningScores[idx],
+    })),
+  });
+}
+
+const leaderboardService = new LeaderboardService({
+  store: leaderboardStore,
+  serverKind: 'season',
+  getDefaultMe: () => 'TheLastPiece',
+});
 
 alertStore.upsertHeartbeat({
   shard: 'shard2',
@@ -339,6 +384,7 @@ const httpServer = createHttpServer({
   notifier,
   empireMap,
   planSim,
+  leaderboard: leaderboardService,
   getWsStatus: () => ({
     enabled: true,
     connected: true,
@@ -571,6 +617,43 @@ try {
   await page.locator('[data-time-window="7d"]').click();
   await page.getByText('SQLite 存储引擎状态').waitFor({timeout: 10_000});
 
+  // View 8: Leaderboard Race (test keyboard '8', pills, focus highlight, unit switch, table toggle)
+  await page.keyboard.press('8');
+  await page.locator('[data-view="leaderboard"]').waitFor({timeout: 10_000});
+  await page.locator('[data-server-kind-badge="season"]').waitFor({timeout: 10_000});
+  await page.locator('[data-leaderboard-card="Kalgen"]').waitFor({timeout: 10_000});
+  await page.locator('[data-leaderboard-chart="true"] .recharts-line-curve').first().waitFor({timeout: 10_000});
+  assert.ok(
+    (await page.locator('[data-leaderboard-card]').count()) >= 6,
+    'Expected at least 6 default race cards (Top 5 + me)',
+  );
+
+  // Click pill to focus-highlight Kalgen
+  await page.locator('[data-player-pill="Kalgen"]').click();
+  assert.equal(await page.locator('[data-player-pill="Kalgen"]').getAttribute('data-focused'), 'true');
+  const lineOpacities = await page.evaluate(() =>
+    [...document.querySelectorAll('[data-leaderboard-chart="true"] .recharts-line-curve')]
+      .map(el => Number(el.getAttribute('stroke-opacity') || el.style.strokeOpacity || 1)),
+  );
+  assert.ok(lineOpacities.some(o => o === 1), 'Focused line must have opacity 1');
+  assert.ok(lineOpacities.some(o => o < 0.5), 'Non-focused lines must dim');
+  await page.screenshot({path: join(artifactDir, 'catalyst-leaderboard.png')});
+
+  // Unfocus & switch units (/h and score)
+  await page.locator('[data-player-pill="Kalgen"]').click();
+  assert.equal(await page.locator('[data-player-pill="Kalgen"]').getAttribute('data-focused'), 'false');
+  await page.locator('[data-race-unit="per_hour"]').click();
+  await page.getByText('GCL 实时速率趋势 (/小时 · 逐点)').waitFor({timeout: 5_000});
+  await page.locator('[data-race-unit="score"]').click();
+  await page.getByText('GCL 总量累计趋势').waitFor({timeout: 5_000});
+  await page.locator('[data-race-unit="per_tick"]').click();
+
+  // Add & remove player from leaderboard table
+  await page.locator('[data-toggle-player="ExtraRacer"]').click();
+  await page.locator('[data-leaderboard-card="ExtraRacer"]').waitFor({timeout: 5_000});
+  await page.locator('[data-toggle-player="ExtraRacer"]').click();
+  await page.locator('[data-leaderboard-card="ExtraRacer"]').waitFor({state: 'detached', timeout: 5_000});
+
   const finalBodyText = await page.locator('body').textContent();
   assert.equal(/hivemind/i.test(finalBodyText || ''), false, 'UI must not contain Hivemind');
   await page.close();
@@ -587,18 +670,22 @@ try {
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
   await mobile.screenshot({path: join(artifactDir, 'catalyst-mobile.png')});
 
-  for (const navId of ['strategy', 'empire-map', 'plan-sim']) {
+  for (const navId of ['strategy', 'empire-map', 'plan-sim', 'leaderboard']) {
     await mobile.locator(`[data-mobile-nav="${navId}"]`).click();
-    await mobile.waitForTimeout(150);
+    await mobile.waitForTimeout(200);
     const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.equal(overflow, 0, `Mobile horizontal overflow on ${navId}: ${overflow}`);
+    if (navId === 'leaderboard') {
+      await mobile.locator('[data-leaderboard-card="Kalgen"]').waitFor({timeout: 10_000});
+      await mobile.screenshot({path: join(artifactDir, 'catalyst-mobile-leaderboard.png')});
+    }
   }
   await mobile.close();
 
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({
     ok: true,
-    viewsChecked: 7,
+    viewsChecked: 8,
     scrollMetrics,
     terrainRequestsCount: terrainRequests.length,
     planSimRequestsCount: planSimRequests.length,

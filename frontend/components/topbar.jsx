@@ -6,9 +6,11 @@ import {
   SignalSlashIcon,
   SunIcon,
 } from '@heroicons/react/16/solid';
+import {Badge} from './catalyst/badge.jsx';
 import {Button} from './catalyst/button.jsx';
 import {Navbar, NavbarDivider, NavbarItem, NavbarSection, NavbarSpacer} from './catalyst/navbar.jsx';
 import {formatTimeShort, formatUpdated} from '../lib/format.js';
+import {getServerBadgeMeta, resolveServerKind} from '../lib/leaderboard-helpers.js';
 import {cn} from '../lib/utils.js';
 
 export function MobileNavbar({
@@ -17,7 +19,9 @@ export function MobileNavbar({
   onOpenCommandPalette,
   theme = 'dark',
   onToggleTheme,
+  serverConfig = null,
 }) {
+  const serverBadge = getServerBadgeMeta(resolveServerKind(serverConfig));
   return (
     <Navbar>
       <div className="flex min-w-0 items-center gap-2">
@@ -27,6 +31,9 @@ export function MobileNavbar({
         <span className="truncate text-sm font-semibold text-zinc-950 dark:text-white">
           帝国指挥台
         </span>
+        <Badge color={serverBadge.color} className="shrink-0 text-[10px]/4">
+          {serverBadge.label}
+        </Badge>
       </div>
       <NavbarSpacer />
       <NavbarSection className="gap-1">
@@ -58,14 +65,19 @@ export function Topbar({
   onOpenCommandPalette,
   theme = 'dark',
   onToggleTheme,
+  serverConfig = null,
 }) {
   const hbMap = new Map(heartbeats.map(h => [h.shard, h]));
   const wsAuthenticated = Boolean(wsStatus?.authenticated);
+  const serverBadge = getServerBadgeMeta(resolveServerKind(serverConfig));
 
   return (
     <header className="sticky top-0 z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-zinc-950/5 bg-white/95 px-4 py-2.5 backdrop-blur lg:px-6 dark:border-white/10 dark:bg-zinc-900/95">
       {/* Dynamic Shard Switcher */}
       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
+        <Badge color={serverBadge.color} className="mr-1 shrink-0" data-topbar-server-badge="true">
+          {serverBadge.label}
+        </Badge>
         <button
           type="button"
           onClick={() => onSelectShard('all')}

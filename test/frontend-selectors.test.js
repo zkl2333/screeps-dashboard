@@ -9,6 +9,16 @@ import {
   getActiveShards,
   groupAlertsWithRepeatCount,
 } from '../frontend/lib/selectors.js';
+import {
+  assignPlayerColors,
+  buildChartRows,
+  formatDeltaScore,
+  formatRaceScore,
+  formatRaceValue,
+  mergeSelectedPlayers,
+  resolveServerKind,
+  sortLeaderboardPlayers,
+} from '../frontend/lib/leaderboard-helpers.js';
 
 test('computeGclProgress calculates level and bounded progress percentage', () => {
   assert.equal(computeGclProgress(0).level, 1);
@@ -91,4 +101,40 @@ test('groupAlertsWithRepeatCount counts identical dedupe keys', () => {
   assert.equal(grouped[0].repeatCount, 2);
   assert.equal(grouped[1].repeatCount, 2);
   assert.equal(grouped[2].repeatCount, 1);
+});
+
+test('leaderboard-helpers resolve serverKind, format rates/deltas, merge selections, and sort players', () => {
+  assert.equal(resolveServerKind({serverName: 'season', serverUrl: 'https://screeps.com'}), 'season');
+  assert.equal(resolveServerKind({serverName: 'custom', serverUrl: 'https://screeps.com/season'}), 'season');
+  assert.equal(resolveServerKind({serverName: 'main', serverUrl: 'https://screeps.com', defaultShard: 'shard2'}), 'main');
+
+  assert.equal(formatRaceValue(401.1429, 'per_tick'), '+401.1429/t');
+  assert.equal(formatRaceValue(120, 'per_tick'), '+120/t');
+  assert.equal(formatRaceValue(null, 'per_tick'), '待下帧');
+  assert.equal(formatRaceValue(25_400, 'per_hour'), '+25.40k/h');
+  assert.equal(formatRaceScore(17_510_000), '17.51M');
+  assert.equal(formatDeltaScore(5_920_000), '+5.92M');
+  assert.equal(formatDeltaScore(-1_200_000), '-1.20M');
+
+  const colors = assignPlayerColors(['Kalgen', 'zkl2333'], 'zkl2333');
+  assert.equal(colors.get('zkl2333'), '#f59e0b');
+  assert.notEqual(colors.get('Kalgen'), '#f59e0b');
+
+  const merged = mergeSelectedPlayers({
+    savedList: ['Kalgen', 'MissingPlayer'],
+    defaultPlayers: ['Kalgen', 'zkl2333'],
+    allPlayers: [{username: 'Kalgen'}, {username: 'zkl2333'}],
+  });
+  assert.deepEqual(merged, ['Kalgen']);
+
+  const sorted = sortLeaderboardPlayers([
+    {rank: 2, username: 'B', score: 100, latestRatePerTick: 10, avgRates: {per_tick: {h1: 10, h6: 10, h24: 10}}, gain24h: 100},
+    {rank: 1, username: 'A', score: 200, latestRatePerTick: null, avgRates: {per_tick: {h1: null, h6: null, h24: null}}, gain24h: null},
+  ], {sortKey: 'latestRate', sortDir: 'desc', unit: 'per_tick'});
+  assert.equal(sorted[0].username, 'B');
+
+  const rows = buildChartRows([
+    {collectedAt: '2026-12-07T01:15:00.000Z', gameTime: 154335, ratePerTick: {Kalgen: 401.1}, scores: {Kalgen: 17510000}},
+  ], {unit: 'per_tick', windowId: '24h'});
+  assert.equal(rows[0].values.Kalgen, 401.1);
 });
