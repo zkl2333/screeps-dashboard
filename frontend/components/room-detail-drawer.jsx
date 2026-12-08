@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {Check, Maximize2, Minimize2, ShieldCheck, X} from 'lucide-react';
+import {Check, Maximize2, Minimize2, Radio, ShieldCheck, X} from 'lucide-react';
 import {CartesianGrid, Line, LineChart, XAxis, YAxis} from 'recharts';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Badge} from '@/components/ui/badge';
@@ -53,7 +53,7 @@ function DetailRow({label, children, className}) {
   );
 }
 
-export function RoomDetailDrawer({selection, onClose, onAckAlert, onOpenPlanSim}) {
+export function RoomDetailDrawer({selection, onClose, onAckAlert, onOpenPlanSim, onOpenLiveRoom}) {
   const open = Boolean(selection);
   const [activeTab, setActiveTab] = useState('overview');
   const [expanded, setExpanded] = useState(false);
@@ -119,6 +119,23 @@ export function RoomDetailDrawer({selection, onClose, onAckAlert, onOpenPlanSim}
             )}
             {state?.hasHostiles && (
               <Badge variant="destructive">敌军 {data.hostileCreeps}</Badge>
+            )}
+            {onOpenLiveRoom && selection?.name && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-drawer-live-room={selection.name}
+                onClick={() => {
+                  const targetRoom = selection.name;
+                  const targetShard = data?.shard || selection.shard;
+                  onClose();
+                  onOpenLiveRoom(targetRoom, targetShard);
+                }}
+              >
+                <Radio className="size-3.5" />
+                <span>1:1 实时观战</span>
+              </Button>
             )}
             <Button
               type="button"

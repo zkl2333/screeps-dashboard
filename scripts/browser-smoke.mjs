@@ -397,7 +397,90 @@ const mockWsClient = {
       fn({channel, payload, receivedAt: new Date().toISOString()});
     }
   },
+  emitRoom(shard, room, payload) {
+    const channel = `room:${shard}/${room}`;
+    for (const fn of liveChannelListeners.get(channel) || []) {
+      fn({channel, payload, receivedAt: new Date().toISOString()});
+    }
+  },
 };
+
+function makeLiveRoomWsObjects(roomName, spawnX = 25, spawnY = 25) {
+  return {
+    [`${roomName}-ctrl`]: {
+      _id: `${roomName}-ctrl`,
+      room: roomName,
+      type: 'controller',
+      user: USER_ID,
+      x: builtinFixture.controller.x,
+      y: builtinFixture.controller.y,
+      level: 8,
+      downgradeTime: SHARD_TIMES.shard2 + 195_000,
+      safeModeAvailable: 3,
+    },
+    [`${roomName}-sp1`]: {
+      _id: `${roomName}-sp1`,
+      room: roomName,
+      type: 'spawn',
+      user: USER_ID,
+      name: 'Spawn1',
+      x: spawnX,
+      y: spawnY,
+      hits: 5000,
+      hitsMax: 5000,
+      store: {energy: 300},
+      storeCapacityResource: {energy: 300},
+      spawning: {name: 'H_14', spawnTime: SHARD_TIMES.shard2 + 18},
+    },
+    [`${roomName}-ext1`]: {_id: `${roomName}-ext1`, room: roomName, type: 'extension', user: USER_ID, x: spawnX + 1, y: spawnY, hits: 1000, hitsMax: 1000, store: {energy: 200}, storeCapacityResource: {energy: 200}},
+    [`${roomName}-tw1`]: {_id: `${roomName}-tw1`, room: roomName, type: 'tower', user: USER_ID, x: spawnX - 2, y: spawnY - 2, hits: 3000, hitsMax: 3000, store: {energy: 950}, storeCapacityResource: {energy: 1000}, actionLog: {repair: {x: spawnX - 3, y: spawnY - 3}}},
+    [`${roomName}-st1`]: {_id: `${roomName}-st1`, room: roomName, type: 'storage', user: USER_ID, x: spawnX, y: spawnY + 2, hits: 10000, hitsMax: 10000, store: {energy: 145000, L: 36241}},
+    [`${roomName}-tm1`]: {_id: `${roomName}-tm1`, room: roomName, type: 'terminal', user: USER_ID, x: spawnX + 2, y: spawnY + 2, hits: 3000, hitsMax: 3000, store: {energy: 42000, H: 8200}},
+    [`${roomName}-ram1`]: {_id: `${roomName}-ram1`, room: roomName, type: 'rampart', user: USER_ID, x: spawnX, y: spawnY, hits: 4_500_000, hitsMax: 300_000_000, isPublic: false},
+    [`${roomName}-wall1`]: {_id: `${roomName}-wall1`, room: roomName, type: 'constructedWall', x: spawnX - 3, y: spawnY - 2, hits: 3_200_000, hitsMax: 300_000_000},
+    [`${roomName}-road1`]: {_id: `${roomName}-road1`, room: roomName, type: 'road', x: spawnX + 1, y: spawnY + 1, hits: 5000, hitsMax: 5000},
+    [`${roomName}-src0`]: {_id: `${roomName}-src0`, room: roomName, type: 'source', x: builtinFixture.sources[0].x, y: builtinFixture.sources[0].y, energy: 3000, energyCapacity: 3000},
+    [`${roomName}-min0`]: {_id: `${roomName}-min0`, room: roomName, type: 'mineral', x: builtinFixture.minerals[0].x, y: builtinFixture.minerals[0].y, mineralType: 'L', mineralAmount: 54000},
+    [`${roomName}-c1`]: {
+      _id: `${roomName}-c1`,
+      room: roomName,
+      type: 'creep',
+      name: 'C_Worker_1',
+      user: USER_ID,
+      x: spawnX + 1,
+      y: spawnY + 1,
+      hits: 1500,
+      hitsMax: 1500,
+      ageTime: SHARD_TIMES.shard2 + 1200,
+      store: {energy: 100},
+      storeCapacity: 150,
+      body: [
+        {type: 'work', hits: 100, boost: 'XGH2O'},
+        {type: 'carry', hits: 100},
+        {type: 'carry', hits: 100},
+        {type: 'move', hits: 100},
+      ],
+      say: {message: '搬运中', isPublic: false},
+    },
+    [`${roomName}-hostile1`]: {
+      _id: `${roomName}-hostile1`,
+      room: roomName,
+      type: 'creep',
+      name: 'Raider_X',
+      user: 'enemy1',
+      x: 14,
+      y: 14,
+      hits: 500,
+      hitsMax: 500,
+      ageTime: SHARD_TIMES.shard2 + 900,
+      store: {},
+      storeCapacity: 0,
+      body: [{type: 'attack', hits: 100}, {type: 'move', hits: 100}],
+    },
+  };
+}
+
+const MOCK_BADGE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#10b981" stroke="#0f172a" stroke-width="4"/><circle cx="32" cy="32" r="10" fill="#f8fafc"/></svg>';
 
 const liveRoomHub = new LiveRoomHub({
   wsClient: mockWsClient,
@@ -406,6 +489,12 @@ const liveRoomHub = new LiveRoomHub({
   serverUrl: 'https://screeps.com',
   defaultShard: 'shard2',
   unsubscribeGraceMs: 0,
+  fetchImpl: async () => ({
+    ok: true,
+    status: 200,
+    headers: {get: () => 'image/svg+xml'},
+    text: async () => MOCK_BADGE_SVG,
+  }),
 });
 
 const httpServer = createHttpServer({
@@ -655,6 +744,83 @@ try {
   await page.locator('[data-empire-live-status="active"]').waitFor({timeout: 10_000});
   page.off('request', countEmpireSnapshot);
 
+  // Enter 1:1 Live Room View from Empire Map for E43N29
+  await page.locator('[data-empire-live-room="E43N29"]').click();
+  await page.locator('[data-view="live-room"][data-live-room="E43N29"]').waitFor({timeout: 15_000});
+
+  // Wait for SSE room-stream subscription then emit initial frame (without gameTime, with decorations) + tick delta
+  await page.waitForTimeout(250);
+  mockWsClient.emitRoom('shard2', 'E43N29', {
+    objects: makeLiveRoomWsObjects('E43N29', 22, 22),
+    users: {
+      [USER_ID]: {_id: USER_ID, username: 'smokeCommander', badge: {type: 1}},
+      enemy1: {_id: 'enemy1', username: 'HostileBot', badge: {type: 2}},
+    },
+    flags: 'Rally~1~6~20~20',
+    info: {mode: 'world'},
+    decorations: [{type: 'landscape'}],
+  });
+  await page.locator('[data-live-connection="active"]').waitFor({timeout: 10_000});
+  await page.waitForTimeout(150);
+  mockWsClient.emitRoom('shard2', 'E43N29', {
+    gameTime: SHARD_TIMES.shard2 + 1,
+    objects: {
+      'E43N29-c1': {x: 24, y: 23, store: {energy: 120}},
+    },
+    visual: '{"t":"c","x":24,"y":23,"s":{"radius":0.45,"stroke":"#38bdf8","fill":"transparent"}}\n{"t":"l","x1":22,"y1":22,"x2":24,"y2":23,"s":{"color":"#34d399","width":0.12}}\n{"t":"t","x":24,"y":21.8,"text":"搬运中","s":{"color":"#f8fafc"}}\n',
+  });
+  await page.locator('[data-live-tick="true"]').getByText(/78,497,171/).waitFor({timeout: 10_000});
+  await page.waitForFunction(() => {
+    const mode = document.querySelector('[data-live-render-mode]')?.getAttribute('data-live-render-mode');
+    return mode === 'webgl' || mode === 'fallback';
+  }, null, {timeout: 15_000});
+  const liveRenderInfo = await page.evaluate(() => ({
+    mode: document.querySelector('[data-live-render-mode]')?.getAttribute('data-live-render-mode'),
+    error: document.querySelector('[data-live-render-mode]')?.getAttribute('data-live-render-error'),
+  }));
+  console.log('LIVE_RENDER_INFO:', liveRenderInfo);
+
+  // Click tile (24, 23) where C_Worker_1 creep stands -> verify right inspector shows creep detail
+  const tileClickPt = await page.evaluate(() => {
+    const vp = document.querySelector('[data-live-viewport="true"]');
+    const rect = vp.getBoundingClientRect();
+    const ox = Number(vp.dataset.cameraOffsetX);
+    const oy = Number(vp.dataset.cameraOffsetY);
+    const tp = Number(vp.dataset.cameraTilePx);
+    return {x: rect.left + ox + 24.5 * tp, y: rect.top + oy + 23.5 * tp};
+  });
+  await page.mouse.click(tileClickPt.x, tileClickPt.y);
+  await page.locator('[data-live-object-detail="creep"]').waitFor({timeout: 10_000});
+  await page.locator('[data-live-inspector="true"]').getByText('C_Worker_1').waitFor({timeout: 5_000});
+  await page.waitForTimeout(250);
+  await page.screenshot({path: join(artifactDir, 'live-room-mock-dark.png')});
+
+  // Light theme screenshot in 1:1 Live Room View, then restore dark mode
+  await page.getByRole('button', {name: '切换主题'}).click();
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('dark')), false);
+  await page.screenshot({path: join(artifactDir, 'live-room-mock-light.png')});
+  await page.getByRole('button', {name: '切换主题'}).click();
+  await page.waitForTimeout(120);
+
+  // Jump to East neighbor room E44N29
+  await page.locator('[data-live-neighbor="E"]').click();
+  await page.locator('[data-view="live-room"][data-live-room="E44N29"]').waitFor({timeout: 10_000});
+  await page.waitForTimeout(200);
+  mockWsClient.emitRoom('shard2', 'E44N29', {
+    gameTime: SHARD_TIMES.shard2 + 2,
+    objects: makeLiveRoomWsObjects('E44N29', 25, 25),
+    users: {[USER_ID]: {_id: USER_ID, username: 'smokeCommander'}},
+    flags: [],
+    info: {mode: 'world'},
+  });
+  await page.locator('[data-live-tick="true"]').getByText(/78,497,172/).waitFor({timeout: 10_000});
+
+  // Press Esc to return to Empire Map and verify pan/zoom state preserved
+  await page.keyboard.press('Escape');
+  await page.locator('[data-view="live-room"]').waitFor({state: 'detached', timeout: 10_000});
+  assert.equal(await page.locator('[data-empire-zoom-label="true"]').textContent(), zoomAfter);
+
   // Click "在规划器中模拟此房" to jump to View 5 (Plan Sim) with real RoomPlanGenerator!
   await page.locator('[data-empire-sim-room="E43N29"]').click();
   await page.locator('[data-view="plan-sim"]').waitFor({timeout: 10_000});
@@ -762,6 +928,13 @@ try {
       await mobile.screenshot({path: join(artifactDir, 'shadcn-leaderboard-mobile.png')});
     }
   }
+
+  // Mobile deep-link check for 1:1 live room view
+  await mobile.goto(`${baseUrl}/?view=empire-map&shard=shard2&liveRoom=E43N29`, {waitUntil: 'networkidle', timeout: 60_000});
+  await mobile.locator('[data-view="live-room"][data-live-room="E43N29"]').waitFor({timeout: 15_000});
+  await mobile.waitForTimeout(200);
+  const liveMobileOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  assert.equal(liveMobileOverflow, 0, `Mobile horizontal overflow on live-room: ${liveMobileOverflow}`);
   await mobile.close();
 
   assert.deepEqual(errors, []);

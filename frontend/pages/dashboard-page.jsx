@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {lazy, Suspense, useCallback, useEffect, useMemo, useState} from 'react';
 import {SidebarInset, SidebarProvider} from '@/components/ui/sidebar';
 import {AppSidebar, MobileBottomNav, NAV_ITEMS} from '@/components/app-sidebar';
 import {Topbar} from '@/components/topbar';
@@ -12,6 +12,8 @@ import {TrendsView} from '@/components/trends-view';
 import {LeaderboardRaceView} from '@/components/leaderboard-race-view';
 import {RoomDetailDrawer} from '@/components/room-detail-drawer';
 import {CommandPalette} from '@/components/command-palette';
+
+const LiveRoomView = lazy(() => import('@/components/live-room-view'));
 import {useDashboard} from '@/hooks/use-dashboard';
 import {useAlerts, useConsoleLogs, useHeartbeats, useHubStream, useSystemStatus} from '@/hooks/use-hub';
 import {getActiveShards} from '@/lib/selectors';
@@ -24,8 +26,9 @@ function readInitialRoute() {
   const validView = NAV_ITEMS.some(n => n.id === view) ? view : 'overview';
   const shard = params.get('shard') || 'all';
   const room = params.get('room') || '';
+  const liveRoom = (params.get('liveRoom') || '').trim().toUpperCase();
   const level = params.get('level') || 'all';
-  return {validView, shard, room, level};
+  return {validView, shard, room, liveRoom, level};
 }
 
 export function DashboardPage() {
@@ -36,6 +39,12 @@ export function DashboardPage() {
   const [cmdOpen, setCmdOpen] = useState(false);
 
   const hasInitialValidRoom = Boolean(initial.room && /^[EW]\d+[NS]\d+$/.test(initial.room));
+  const hasInitialLiveRoom = Boolean(initial.liveRoom && /^[EW]\d+[NS]\d+$/.test(initial.liveRoom));
+  const [liveRoomTarget, setLiveRoomTarget] = useState(
+    hasInitialLiveRoom
+      ? {room: initial.liveRoom, shard: initial.shard !== 'all' ? initial.shard : null}
+      : null,
+  );
   const [drawerSelection, setDrawerSelection] = useState(
     hasInitialValidRoom && initial.validView !== 'plan-sim'
       ? {name: initial.room, shard: initial.shard !== 'all' ? initial.shard : undefined}
@@ -119,6 +128,13 @@ export function DashboardPage() {
     onLog: handleStreamLog,
   });
 
+  const handleSelectView = useCallback(nextView => {
+    if (nextView === 'empire-map') {
+      setLiveRoomTarget(null);
+    }
+    setActiveView(nextView);
+  }, []);
+
   useEffect(() => {
     function handleKeyDown(e) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -146,12 +162,44 @@ export function DashboardPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [cmdOpen]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (activeView === 'empire-map' && liveRoomTarget?.room) {
+      const resolvedShard = liveRoomTarget.shard
+        || (selectedShard !== 'all' ? selectedShard : config?.defaultShard)
+        || 'shard2';
+      params.set('view', 'empire-map');
+      params.set('shard', resolvedShard);
+      params.set('liveRoom', liveRoomTarget.room);
+      window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
+    } else if (params.has('liveRoom')) {
+      params.delete('liveRoom');
+      const nextQuery = params.toString();
+      window.history.replaceState(null, '', nextQuery ? `${window.location.pathname}?${nextQuery}` : window.location.pathname);
+    }
+  }, [activeView, liveRoomTarget, selectedShard, config?.defaultShard]);
+
   const handleOpenRoom = useCallback((name, shard) => {
     setDrawerSelection({
       name,
       shard: shard || (selectedShard !== 'all' ? selectedShard : config?.defaultShard),
     });
   }, [selectedShard, config?.defaultShard]);
+
+  const handleOpenLiveRoom = useCallback((name, shard) => {
+    const normalizedRoom = String(name || '').trim().toUpperCase();
+    if (!/^[EW]\d+[NS]\d+$/.test(normalizedRoom)) return;
+    const resolvedShard = shard
+      || (selectedShard !== 'all' ? selectedShard : config?.defaultShard)
+      || (serverKind === 'season' ? 'shardSeason' : 'shard2');
+    setDrawerSelection(null);
+    setLiveRoomTarget({room: normalizedRoom, shard: resolvedShard});
+    setActiveView('empire-map');
+  }, [selectedShard, config?.defaultShard, serverKind]);
+
+  const handleExitLiveRoom = useCallback(() => {
+    setLiveRoomTarget(null);
+  }, []);
 
   const handleOpenPlanSim = useCallback((name, shard) => {
     const resolvedShard = shard || (selectedShard !== 'all' ? selectedShard : config?.defaultShard) || 'shard2';
@@ -160,6 +208,7 @@ export function DashboardPage() {
       shard: resolvedShard,
       nonce: Date.now() + Math.random(),
     });
+    setLiveRoomTarget(null);
     setActiveView('plan-sim');
   }, [selectedShard, config?.defaultShard]);
 
@@ -181,7 +230,7 @@ export function DashboardPage() {
       <SidebarProvider>
         <AppSidebar
           activeView={activeView}
-          onSelectView={setActiveView}
+          onSelectView={handleSelectView}
           serverConfig={config}
           unackedTotal={alertsState.summary?.unackedTotal || 0}
           unackedCritical={alertsState.summary?.unackedByLevel?.critical || 0}
@@ -253,14 +302,47 @@ export function DashboardPage() {
               )}
 
               {activeView === 'empire-map' && (
-                <EmpireMapView
-                  initialShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
-                  availableShards={shards}
-                  serverConfig={config}
-                  configReady={Boolean(config)}
-                  onOpenPlanSim={handleOpenPlanSim}
-                  onOpenRoom={handleOpenRoom}
-                />
+                <>
+                  <div className={cn('h-full', liveRoomTarget && 'hidden')}>
+                    <EmpireMapView
+                      initialShard={selectedShard !== 'all' ? selectedShard : (config?.defaultShard || 'shard2')}
+                      availableShards={shards}
+                      serverConfig={config}
+                      configReady={Boolean(config)}
+                      paused={Boolean(liveRoomTarget)}
+                      onOpenPlanSim={handleOpenPlanSim}
+                      onOpenRoom={handleOpenRoom}
+                      onEnterLiveRoom={handleOpenLiveRoom}
+                    />
+                  </div>
+                  {liveRoomTarget && (
+                    <Suspense
+                      fallback={(
+                        <div className="grid h-full min-h-[420px] place-items-center rounded-xl border border-border bg-card text-xs text-muted-foreground">
+                          正在加载 1:1 实时房间渲染器…
+                        </div>
+                      )}
+                    >
+                      <LiveRoomView
+                        shard={
+                          liveRoomTarget.shard
+                          || (selectedShard !== 'all' ? selectedShard : config?.defaultShard)
+                          || (serverKind === 'season' ? 'shardSeason' : 'shard2')
+                        }
+                        roomName={liveRoomTarget.room}
+                        onSelectRoom={nextRoom => handleOpenLiveRoom(
+                          nextRoom,
+                          liveRoomTarget.shard
+                          || (selectedShard !== 'all' ? selectedShard : config?.defaultShard)
+                          || (serverKind === 'season' ? 'shardSeason' : 'shard2'),
+                        )}
+                        onBack={handleExitLiveRoom}
+                        onOpenPlanSim={handleOpenPlanSim}
+                        onOpenRoomDrawer={handleOpenRoom}
+                      />
+                    </Suspense>
+                  )}
+                </>
               )}
 
               {activeView === 'plan-sim' && (
@@ -311,7 +393,7 @@ export function DashboardPage() {
 
       <MobileBottomNav
         activeView={activeView}
-        onSelectView={setActiveView}
+        onSelectView={handleSelectView}
         unackedTotal={alertsState.summary?.unackedTotal || 0}
       />
 
@@ -320,6 +402,7 @@ export function DashboardPage() {
         onClose={() => setDrawerSelection(null)}
         onAckAlert={() => alertsState.refresh()}
         onOpenPlanSim={handleOpenPlanSim}
+        onOpenLiveRoom={handleOpenLiveRoom}
       />
 
       <CommandPalette

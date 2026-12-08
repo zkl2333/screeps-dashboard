@@ -123,6 +123,7 @@ test('normalizeRoomMap2Payload extracts valid 0..49 static keys and groups user 
     s: [[5, 40]],
     m: [[41, 6]],
     c: [[25, 10]],
+    k: [[14, 18], [35, 36]],
     userA: [[24, 24], [25, 25], [99, 99]],
     '2': [[15, 15]],
     ignoredMeta: 'hello',
@@ -135,8 +136,44 @@ test('normalizeRoomMap2Payload extracts valid 0..49 static keys and groups user 
   assert.deepEqual(normalized.s, [[5, 40]]);
   assert.deepEqual(normalized.m, [[41, 6]]);
   assert.deepEqual(normalized.c, [[25, 10]]);
+  assert.deepEqual(normalized.k, [[14, 18], [35, 36]]);
   assert.deepEqual(normalized.users, {
     userA: [[24, 24], [25, 25]],
     '2': [[15, 15]],
   });
+  assert.equal('k' in normalized.users, false);
+});
+
+test('applyRoomDelta supports initial frame without gameTime and with decorations, then transitions to tick delta', () => {
+  const initial = applyRoomDelta(null, {
+    objects: {
+      c1: {_id: 'c1', room: 'E43N29', type: 'creep', x: 20, y: 20, user: 'u1'},
+      sp1: {_id: 'sp1', room: 'E43N29', type: 'spawn', x: 25, y: 25, user: 'u1'},
+    },
+    users: {
+      u1: {_id: 'u1', username: 'alice', badge: {type: 1}},
+    },
+    flags: [],
+    info: {mode: 'world'},
+    decorations: [{type: 'landscape'}],
+  });
+
+  assert.equal(initial.gameTime, null);
+  assert.equal(Object.keys(initial.objects).length, 2);
+  assert.equal(initial.users.u1.username, 'alice');
+  assert.deepEqual(initial.flags, []);
+  assert.equal(initial.visual, '');
+
+  const second = applyRoomDelta(initial, {
+    gameTime: 78_500_001,
+    objects: {
+      c1: {x: 21, y: 20},
+    },
+    visual: '{"t":"circle","x":21,"y":20}\n',
+  });
+
+  assert.equal(second.gameTime, 78_500_001);
+  assert.equal(second.objects.c1.x, 21);
+  assert.equal(second.objects.c1.y, 20);
+  assert.equal(second.visual, '{"t":"circle","x":21,"y":20}\n');
 });

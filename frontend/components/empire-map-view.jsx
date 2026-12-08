@@ -6,6 +6,7 @@ import {
   Layers,
   Map as MapIcon,
   Maximize2,
+  Radio,
   RefreshCw,
   Search,
   ZoomIn,
@@ -167,6 +168,7 @@ function drawLiveRoomMap2Overlay(ctx, liveMap, selfUserId, rx, ry, rw, rh) {
   drawTiles(liveMap.w, 'rgba(148, 163, 184, 0.85)', 0);
   drawCircles(liveMap.s, '#facc15', Math.max(1.3, scaleX * 0.55));
   drawCircles(liveMap.m, '#38bdf8', Math.max(1.3, scaleX * 0.55));
+  drawCircles(liveMap.k, '#a855f7', Math.max(1.3, scaleX * 0.55));
   drawCircles(liveMap.p, '#c084fc', Math.max(1.4, scaleX * 0.6));
   drawTiles(liveMap.pb, '#fb923c', 0);
 
@@ -261,8 +263,10 @@ export function EmpireMapView({
   availableShards = [],
   serverConfig = null,
   configReady = true,
+  paused = false,
   onOpenPlanSim,
   onOpenRoom,
+  onEnterLiveRoom,
 }) {
   const serverKind = useMemo(
     () => (serverConfig ? resolveServerKind(serverConfig) : null),
@@ -330,6 +334,8 @@ export function EmpireMapView({
   roomDetailsRef.current = roomDetailsMap;
   const layersRef = useRef(layers);
   layersRef.current = layers;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const liveMapDataRef = useRef(new Map());
   const selfUserIdRef = useRef(null);
   const liveEventSourceRef = useRef(null);
@@ -416,7 +422,7 @@ export function EmpireMapView({
       liveDebounceTimerRef.current = null;
     }
 
-    if (!layersRef.current.liveUnits) {
+    if (pausedRef.current || !layersRef.current.liveUnits) {
       closeLiveStream('paused');
       return;
     }
@@ -1139,14 +1145,20 @@ export function EmpireMapView({
   }, [syncLiveSubscription]);
 
   useEffect(() => {
-    closeLiveStream(layers.liveUnits ? 'idle' : 'paused');
+    if (paused) {
+      closeLiveStream('paused');
+      return undefined;
+    }
     if (layers.liveUnits) {
+      requestAnimationFrame(() => {
+        drawRef.current?.();
+      });
       syncLiveSubscription();
     }
     return () => {
       closeLiveStream('idle');
     };
-  }, [activeShard, snapshot, layers.liveUnits, syncLiveSubscription, closeLiveStream]);
+  }, [activeShard, snapshot, layers.liveUnits, paused, syncLiveSubscription, closeLiveStream]);
 
   useEffect(() => () => {
     if (liveRafRef.current) {
@@ -1400,6 +1412,12 @@ export function EmpireMapView({
               dragRef.current.active = false;
               setHoveredRoom(null);
             }}
+            onDoubleClick={e => {
+              const r = getRoomAtPointer(e.clientX, e.clientY);
+              if (r && onEnterLiveRoom) {
+                onEnterLiveRoom(r.roomName, activeShard);
+              }
+            }}
           />
 
           {hoveredObj && (
@@ -1422,7 +1440,7 @@ export function EmpireMapView({
           )}
 
           <div className="pointer-events-none absolute bottom-2 left-12 rounded-md bg-zinc-950/85 px-2 py-0.5 text-[10px] text-zinc-400 ring-1 ring-white/10">
-            拖拽平移 · 滚轮缩放 · 点击房间选中
+            拖拽平移 · 滚轮缩放 · 点击选中 · 双击进入 1:1 实时房间
           </div>
         </div>
 
@@ -1526,9 +1544,22 @@ export function EmpireMapView({
                   )}
 
                   <div className="flex flex-wrap gap-2">
+                    {onEnterLiveRoom && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="w-full"
+                        data-empire-live-room={selectedRoomObj.roomName}
+                        onClick={() => onEnterLiveRoom(selectedRoomObj.roomName, activeShard)}
+                      >
+                        <Radio className="size-3.5" />
+                        <span>进入 1:1 实时房间</span>
+                      </Button>
+                    )}
                     {onOpenPlanSim && (
                       <Button
                         type="button"
+                        variant={onEnterLiveRoom ? 'outline' : 'default'}
                         size="sm"
                         className="flex-1"
                         data-empire-sim-room={selectedRoomObj.roomName}

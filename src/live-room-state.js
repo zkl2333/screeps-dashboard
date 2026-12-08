@@ -1,4 +1,4 @@
-const ROOM_MAP_STATIC_KEYS = ['w', 'r', 'pb', 'p', 's', 'm', 'c'];
+const ROOM_MAP_STATIC_KEYS = ['w', 'r', 'pb', 'p', 's', 'm', 'c', 'k'];
 const ROOM_MAP_STATIC_KEY_SET = new Set(ROOM_MAP_STATIC_KEYS);
 
 function isPlainObject(value) {
@@ -154,6 +154,7 @@ export function normalizeRoomMap2Payload(payload) {
     s: [],
     m: [],
     c: [],
+    k: [],
     users: {},
   };
   if (!isPlainObject(payload)) return result;
