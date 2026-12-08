@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html vite.config.js ./
+COPY src/svg-dimensions.js ./src/svg-dimensions.js
 COPY frontend ./frontend
 RUN npm run build
 
