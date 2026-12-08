@@ -58,3 +58,41 @@ test('Screeps API client routes shardSeason to /season/api automatically', async
     'https://screeps.com/season/api/game/room-terrain?room=E1N1&shard=shardSeason&encoded=1',
   );
 });
+
+test('Screeps API client supports internal shard routing option without polluting query params', async () => {
+  const calls = [];
+  const client = new ScreepsApiClient({
+    serverUrl: 'https://screeps.com',
+    token: 'secret-token',
+    fetch: async (url, options) => {
+      calls.push({url, options});
+      return new Response(JSON.stringify({ok: 1, seasons: []}), {status: 200});
+    },
+  });
+
+  await client.get('/api/leaderboard/seasons', {}, {shard: 'shardSeason'});
+  await client.get('/api/leaderboard/list', {limit: 20, mode: 'world', offset: 0, season: '2026-12'}, {shard: 'shardSeason'});
+
+  assert.equal(calls[0].url, 'https://screeps.com/season/api/leaderboard/seasons');
+  assert.equal(calls[1].url, 'https://screeps.com/season/api/leaderboard/list?limit=20&mode=world&offset=0&season=2026-12');
+});
+
+test('Screeps API client avoids double /season when serverUrl already points to /season', async () => {
+  const calls = [];
+  const client = new ScreepsApiClient({
+    serverUrl: 'https://screeps.com/season',
+    token: 'secret-token',
+    fetch: async (url, options) => {
+      calls.push({url, options});
+      return new Response(JSON.stringify({ok: 1}), {status: 200});
+    },
+  });
+
+  await client.get('/api/game/time', {shard: 'shardSeason'});
+  await client.get('/api/auth/me');
+  await client.get('/api/leaderboard/seasons', {}, {shard: 'shardSeason'});
+
+  assert.equal(calls[0].url, 'https://screeps.com/season/api/game/time?shard=shardSeason');
+  assert.equal(calls[1].url, 'https://screeps.com/season/api/auth/me');
+  assert.equal(calls[2].url, 'https://screeps.com/season/api/leaderboard/seasons');
+});

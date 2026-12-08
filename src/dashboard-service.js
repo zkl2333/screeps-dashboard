@@ -24,15 +24,23 @@ export class DashboardService {
   async collectOverview() {
     const [accountPayload, shardsPayload] = await Promise.all([
       this.api.get('/api/auth/me'),
-      this.api.get('/api/game/shards/info'),
+      this.api.get('/api/game/shards/info').catch(() => null),
     ]);
     const account = sanitizeAccount(accountPayload);
     const roomPayload = await this.api.get('/api/user/rooms', {id: account.id});
-    const shards = (shardsPayload.shards || []).map(shard => shard.name);
+    const shardSet = new Set((shardsPayload?.shards || []).map(shard => shard?.name).filter(Boolean));
     const roomRefs = [];
-    for (const [shard, roomNames] of Object.entries(roomPayload.shards || {})) {
-      for (const name of roomNames || []) roomRefs.push({name, shard});
+    if (roomPayload?.shards && typeof roomPayload.shards === 'object') {
+      for (const [shard, roomNames] of Object.entries(roomPayload.shards)) {
+        shardSet.add(shard);
+        for (const name of roomNames || []) roomRefs.push({name, shard});
+      }
+    } else if (Array.isArray(roomPayload?.rooms)) {
+      shardSet.add(this.defaultShard);
+      for (const name of roomPayload.rooms) roomRefs.push({name, shard: this.defaultShard});
     }
+    if (!shardSet.size && this.defaultShard) shardSet.add(this.defaultShard);
+    const shards = [...shardSet];
 
     const gameTimePayload = await this.api.get('/api/game/time', {shard: this.defaultShard});
     const activeShards = [...new Set([this.defaultShard, ...roomRefs.map(ref => ref.shard)])];

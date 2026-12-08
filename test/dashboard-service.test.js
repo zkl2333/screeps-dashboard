@@ -85,3 +85,25 @@ test('getRoomTerrain persists terrain to SQLite cache and deduplicates concurren
 
   store.close();
 });
+
+test('collectOverview tolerates missing shards/info and flat single-shard user/rooms format on season servers', async () => {
+  const api = {
+    async get(endpoint) {
+      if (endpoint === '/api/auth/me') return {ok: 1, _id: 'u1', username: 'zkl2333', gcl: 6300000};
+      if (endpoint === '/api/game/shards/info') throw new Error('Screeps API 404: Not Found');
+      if (endpoint === '/api/user/rooms') return {ok: 1, rooms: ['W19N26']};
+      if (endpoint === '/api/game/time') return {ok: 1, time: 190_500};
+      if (endpoint === '/api/game/room-objects') return {ok: 1, objects: []};
+      if (endpoint === '/api/game/room-overview') return {ok: 1, totals: {}};
+      throw new Error(`unexpected ${endpoint}`);
+    },
+  };
+
+  const service = new DashboardService({api, defaultShard: 'shardSeason'});
+  const result = await service.collectOverview();
+  assert.deepEqual(result.shards, ['shardSeason']);
+  assert.equal(result.gameTime, 190_500);
+  assert.equal(result.rooms.length, 1);
+  assert.equal(result.rooms[0].shard, 'shardSeason');
+  assert.equal(result.rooms[0].name, 'W19N26');
+});

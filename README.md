@@ -76,6 +76,21 @@ npm start
 | `BARK_CRITICAL_LEVEL` | `timeSensitive` | P0 Bark 级别（`timeSensitive` 或 `critical`） |
 | `DASHBOARD_PUBLIC_URL` | 空 | Bark 通知点击跳转指挥台的基准地址 |
 | `NOTIFY_DRY_RUN` | `false` | 设为 `true` 时仅入库演练、不外推 Bark |
+| `LEADERBOARD_ENABLED` | `true` | 是否开启「竞速排行」定时采集 |
+| `LEADERBOARD_INTERVAL_MS` | `600000` | 竞速排行采样周期（默认 10 分钟） |
+| `LEADERBOARD_WATCH_PLAYERS` | 空 | 正式服额外关注的玩家用户名（逗号分隔，最多 10 人） |
+
+## 本地双实例启动（正式服 + 赛季服）
+
+同一套代码可通过独立进程与独立 SQLite 数据库同时观测正式服与赛季服；侧栏与顶栏会自动显示「正式服 / 赛季服」徽标，竞速排行也会自动切换对应榜单模式与速率单位：
+
+```bash
+# 终端 1：正式服（默认端口 3100）
+PORT=3100 DATABASE_PATH=data/main.sqlite SCREEPS_SERVER=main npm start
+
+# 终端 2：赛季服（独立端口 3101 与独立库）
+PORT=3101 DATABASE_PATH=data/season.sqlite SCREEPS_SERVER=season SCREEPS_SHARD=shardSeason npm start
+```
 
 ## 安全边界
 

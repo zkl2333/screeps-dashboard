@@ -7,27 +7,30 @@ export class ScreepsApiClient {
     this.fetch = fetch;
   }
 
-  get(endpoint, query = {}) {
-    return this.request('GET', endpoint, query);
+  get(endpoint, query = {}, options = {}) {
+    return this.request('GET', endpoint, query, options);
   }
 
-  async request(method, endpoint, query = {}) {
+  async request(method, endpoint, query = {}, options = {}) {
     if (method !== 'GET') throw new Error('Only GET requests are allowed');
 
+    const routeShard = options?.shard ?? query?.shard;
     const url = endpoint.startsWith('/api/')
-      ? new URL(`${resolveApiRoot(query?.shard, this.serverUrl)}${endpoint.slice(4)}`)
+      ? new URL(`${resolveApiRoot(routeShard, this.serverUrl)}${endpoint.slice(4)}`)
       : new URL(endpoint, `${this.serverUrl}/`);
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
     }
 
+    const headers = {Accept: 'application/json'};
+    if (this.token) {
+      headers['X-Token'] = this.token;
+      headers['X-Username'] = this.token;
+    }
+
     const response = await this.fetch(url.toString(), {
       method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        'X-Token': this.token,
-        'X-Username': this.token,
-      },
+      headers,
       signal: AbortSignal.timeout(20_000),
     });
     const data = await response.json().catch(() => ({}));

@@ -14,6 +14,10 @@ import {createHttpServer, createSseHub} from './http-server.js';
 import {createSampler} from './sampler.js';
 import {EmpireMapService} from './empire-map/service.js';
 import {PlanSimService} from './planner/service.js';
+import {isSeasonServerConfig} from './screeps-routing.js';
+import {LeaderboardStore} from './leaderboard/store.js';
+import {LeaderboardSampler} from './leaderboard/sampler.js';
+import {LeaderboardService} from './leaderboard/service.js';
 
 const config = loadConfig();
 const hubConfig = loadHubConfig();
@@ -150,6 +154,27 @@ sampler = createSampler({
   onOverview: handleOverview,
 });
 
+const serverKind = isSeasonServerConfig(config) ? 'season' : 'main';
+const leaderboardStore = new LeaderboardStore({db: store.db, path: databasePath});
+const leaderboardSampler = new LeaderboardSampler({
+  api,
+  store: leaderboardStore,
+  serverKind,
+  defaultMe: 'zkl2333',
+  resolveMe: () => sampler?.getLatest()?.account?.username || null,
+  watchPlayers: process.env.LEADERBOARD_WATCH_PLAYERS || '',
+  intervalMs: Number(process.env.LEADERBOARD_INTERVAL_MS || 600_000),
+  enabled: process.env.LEADERBOARD_ENABLED !== 'false',
+});
+const leaderboard = new LeaderboardService({
+  store: leaderboardStore,
+  sampler: leaderboardSampler,
+  serverKind,
+  api,
+  getDefaultMe: () => sampler?.getLatest()?.account?.username || null,
+  fallbackMe: 'zkl2333',
+});
+
 const port = Number(process.env.PORT || 3100);
 const host = process.env.HOST || '0.0.0.0';
 const server = createHttpServer({
@@ -162,9 +187,11 @@ const server = createHttpServer({
   notifier,
   empireMap,
   planSim,
+  leaderboard,
   getWsStatus: () => wsClient.getStatus(),
   getPollerStatus: () => poller.getStatus(),
   getSamplerStatus: () => ({lastError: sampler.getLastError()}),
+  getLeaderboardStatus: () => leaderboardSampler.getStatus(),
   sseHub,
   onOverview: overview => {
     store.saveOverview(overview);
@@ -173,8 +200,9 @@ const server = createHttpServer({
 });
 
 server.listen(port, host, () => {
-  console.log(`Screeps Dashboard listening on http://${host}:${port}`);
+  console.log(`Screeps Dashboard (${serverKind}) listening on http://${host}:${port}`);
   sampler.start();
+  leaderboardSampler.start();
   watchdog.start();
   poller.start();
   void wsClient.start();
@@ -182,6 +210,7 @@ server.listen(port, host, () => {
 
 function shutdown() {
   sampler.stop();
+  leaderboardSampler.stop();
   watchdog.stop();
   poller.stop();
   wsClient.stop();

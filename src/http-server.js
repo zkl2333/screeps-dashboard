@@ -125,9 +125,11 @@ export function createHttpServer({
   notifier = null,
   empireMap = null,
   planSim = null,
+  leaderboard = null,
   getWsStatus = null,
   getPollerStatus = null,
   getSamplerStatus = null,
+  getLeaderboardStatus = null,
   sseHub = createSseHub(),
   onOverview,
 }) {
@@ -382,6 +384,22 @@ export function createHttpServer({
         return sendJson(response, 200, {items});
       }
 
+      if (path === '/api/leaderboard/race') {
+        if (method !== 'GET') return sendJson(response, 405, {ok: false, error: 'Method not allowed'}, {Allow: 'GET'});
+        if (!leaderboard) return sendJson(response, 503, {ok: false, error: 'Leaderboard service unavailable'});
+        const mode = url.searchParams.get('mode') || 'world';
+        const season = url.searchParams.get('season') || null;
+        const window = url.searchParams.get('window') || '24h';
+        const me = url.searchParams.get('me') || null;
+        const refreshParam = url.searchParams.get('refresh');
+        const refresh = refreshParam === '1' || refreshParam === 'true';
+        try {
+          return sendJson(response, 200, await leaderboard.getRace({mode, season, window, me, refresh}));
+        } catch (error) {
+          return sendJson(response, error?.statusCode || 502, {ok: false, error: error.message});
+        }
+      }
+
       if (path === '/api/system/status') {
         if (method !== 'GET') return sendJson(response, 405, {error: 'Method not allowed'});
         return sendJson(response, 200, {
@@ -389,6 +407,7 @@ export function createHttpServer({
           ws: getWsStatus?.() || null,
           poller: getPollerStatus?.() || null,
           sampler: getSamplerStatus?.() || null,
+          leaderboard: getLeaderboardStatus?.() || null,
           heartbeats: alertStore ? alertStore.listHeartbeats() : [],
           storage: alertStore ? alertStore.getStorageStats() : null,
           sseClients: sseHub.getClientCount(),

@@ -1,6 +1,7 @@
 import {existsSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import YAML from 'yaml';
+import {isSeasonServerConfig} from './screeps-routing.js';
 
 function normalizeServerUrl(server) {
   const protocol = server.protocol || 'https';
@@ -60,11 +61,14 @@ export function loadConfig(configUrl = process.env.SCREEPS_CONFIG_PATH || new UR
 
   if (!server?.token) throw new Error(`Missing token for server "${serverName}"`);
 
+  const serverUrl = normalizeServerUrl(server);
+  const seasonFallbackShard = isSeasonServerConfig({serverName, serverUrl}) ? 'shardSeason' : 'shard0';
+
   return {
     serverName,
-    serverUrl: normalizeServerUrl(server),
+    serverUrl,
     token: server.token,
-    defaultShard: process.env.SCREEPS_SHARD || profile.defaultShard || 'shard0',
+    defaultShard: process.env.SCREEPS_SHARD || profile.defaultShard || seasonFallbackShard,
   };
 }
 

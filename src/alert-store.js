@@ -782,7 +782,7 @@ export class AlertStore {
       }
     }
     const counts = {};
-    for (const table of ['outbox_events', 'console_logs', 'shard_heartbeats', 'notification_deliveries', 'mute_rules', 'metrics_points', 'room_snapshots']) {
+    for (const table of ['outbox_events', 'console_logs', 'shard_heartbeats', 'notification_deliveries', 'mute_rules', 'metrics_points', 'room_snapshots', 'leaderboard_snapshots']) {
       try {
         const row = this.db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get();
         counts[table] = Number(row?.c || 0);

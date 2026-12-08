@@ -16,10 +16,24 @@ export function isValidTerrainString(encoded) {
   return typeof encoded === 'string' && VALID_TERRAIN_RE.test(encoded);
 }
 
+export function isSeasonServerConfig({serverName, serverUrl, defaultShard} = {}) {
+  if (serverName === 'season' || defaultShard === 'shardSeason') return true;
+  if (typeof serverUrl === 'string' && serverUrl) {
+    try {
+      const {pathname} = new URL(serverUrl);
+      return pathname === '/season' || pathname.startsWith('/season/');
+    } catch {
+      return /(?:^|\/)season(?:\/|$)/.test(serverUrl);
+    }
+  }
+  return false;
+}
+
 export function resolveApiRoot(shard, serverUrl = 'https://screeps.com') {
   const base = String(serverUrl || 'https://screeps.com').replace(/\/+$/, '');
+  if (base.endsWith('/season/api')) return base;
+  if (base.endsWith('/season')) return `${base}/api`;
   if (shard === 'shardSeason') {
-    if (base.endsWith('/season/api')) return base;
     if (base.endsWith('/api')) return `${base.slice(0, -4)}/season/api`;
     return `${base}/season/api`;
   }
