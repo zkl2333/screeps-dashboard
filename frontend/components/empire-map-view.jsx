@@ -50,6 +50,7 @@ import {
 import {resolveServerKind} from '../lib/leaderboard-helpers.js';
 import {computeNeighborRoomName, parseRoomNameCoords, screenToRoomTile} from '../lib/live-room-helpers.js';
 import {drawMapVisualLayer, parseMapVisualLines} from '../lib/map-visual-renderer.js';
+import {prewarmOfficialRenderer} from '../lib/official-renderer-loader.js';
 import {decodeTerrainMask, isValidTerrainString, seedRoomTerrainCache} from '../lib/terrain-cache.js';
 import {cn} from '../lib/utils.js';
 
@@ -227,64 +228,23 @@ function drawLiveRoomMap2Overlay(ctx, liveMap, selfUserId, rx, ry, rw, rh) {
   }
 }
 
-function drawRoomPreviewCanvas(canvas, detail) {
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const size = 150;
-  const scale = size / 50;
-  ctx.fillStyle = '#090d14';
-  ctx.fillRect(0, 0, size, size);
-
-  if (isValidTerrainString(detail?.terrain)) {
-    for (let y = 0; y < 50; y++) {
-      const off = y * 50;
-      for (let x = 0; x < 50; x++) {
-        const mask = decodeTerrainMask(detail.terrain.charCodeAt(off + x));
-        if (mask === 1) ctx.fillStyle = '#171c26';
-        else if (mask === 2) ctx.fillStyle = '#152920';
-        else continue;
-        ctx.fillRect(x * scale, y * scale, scale + 0.25, scale + 0.25);
-      }
-    }
+function formatCanvasFooterText({focusRoom, hoveredTile, hoveredRoom, roomObj}) {
+  if (focusRoom) {
+    if (hoveredTile) return `${focusRoom} (${hoveredTile.x}, ${hoveredTile.y})`;
+    return '拖拽跨房 · 滚轮缩放 · 点击瓦片检视 · Esc 退回大地图';
   }
-
-  for (const obj of detail?.objects || []) {
-    const cx = obj.x * scale + scale / 2;
-    const cy = obj.y * scale + scale / 2;
-    if (obj.type === 'rampart') {
-      ctx.fillStyle = 'rgba(16, 185, 129, 0.36)';
-      ctx.fillRect(obj.x * scale, obj.y * scale, scale, scale);
-    } else if (obj.type === 'constructedWall') {
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(obj.x * scale, obj.y * scale, scale, scale);
-    } else if (obj.type === 'road') {
-      ctx.fillStyle = 'rgba(186, 196, 208, 0.45)';
-      ctx.fillRect(obj.x * scale + 0.6, obj.y * scale + 0.6, Math.max(1, scale - 1.2), Math.max(1, scale - 1.2));
-    } else if (obj.type === 'source') {
-      ctx.fillStyle = '#facc15';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (obj.type === 'controller') {
-      ctx.strokeStyle = '#f8fafc';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 2.4, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (obj.type === 'spawn') {
-      ctx.fillStyle = obj.own === false ? '#f43f5e' : '#38bdf8';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (obj.type === 'tower') {
-      ctx.fillStyle = obj.own === false ? '#f43f5e' : '#60a5fa';
-      ctx.fillRect(obj.x * scale, obj.y * scale, scale, scale);
-    } else if (obj.type === 'storage' || obj.type === 'terminal') {
-      ctx.fillStyle = '#fb923c';
-      ctx.fillRect(obj.x * scale, obj.y * scale, scale, scale);
-    }
+  if (hoveredRoom) {
+    if (!roomObj) return hoveredRoom;
+    const roleLabel = (ROLE_META[roomObj.role] || ROLE_META.neutral).label;
+    const parts = [roomObj.roomName, roleLabel];
+    if (roomObj.rcl > 0) parts.push(`RCL ${roomObj.rcl}`);
+    if (roomObj.mineral?.type) parts.push(roomObj.mineral.type);
+    if (roomObj.remoteNetValue != null) parts.push(`${roomObj.remoteNetValue >= 0 ? '+' : ''}${roomObj.remoteNetValue.toFixed(1)}/t`);
+    if (roomObj.expansionScore > 0) parts.push(`扩 ${roomObj.expansionScore.toFixed(1)}`);
+    if (roomObj.remoteUnderAttack) parts.push('敌情告警');
+    return parts.join(' · ');
   }
+  return '拖拽平移 · 滚轮放大无缝进入 1:1 房间 · 点击选中 · 双击聚焦';
 }
 
 export function EmpireMapView({
@@ -317,8 +277,6 @@ export function EmpireMapView({
   const [error, setError] = useState(null);
 
   const [selectedRoom, setSelectedRoom] = useState(null);
-  const [hoveredRoom, setHoveredRoom] = useState(null);
-  const [hoverPos, setHoverPos] = useState({x: 0, y: 0});
   const [searchText, setSearchText] = useState('');
   const [quickTab, setQuickTab] = useState('owned');
 
@@ -354,17 +312,17 @@ export function EmpireMapView({
 
   // Same-canvas single-focus 1:1 room state
   const [liveFocusRoom, setLiveFocusRoom] = useState(null);
+  const [liveStageMounted, setLiveStageMounted] = useState(false);
   const [livePaused, setLivePaused] = useState(false);
   const [showRoomVisual, setShowRoomVisual] = useState(true);
   const [selectedTile, setSelectedTile] = useState(null);
-  const [hoveredTile, setHoveredTile] = useState(null);
   const [liveRenderMode, setLiveRenderMode] = useState('loading');
   const [liveRenderError, setLiveRenderError] = useState(null);
   const [rightPanelMode, setRightPanelMode] = useState('inspector');
 
   const viewportRef = useRef(null);
   const canvasRef = useRef(null);
-  const previewCanvasRef = useRef(null);
+  const hoverStatusElRef = useRef(null);
   const stageControllerRef = useRef(null);
   const viewRef = useRef({offsetX: 300, offsetY: 200, cellPx: DEFAULT_CELL_PX});
   const dragRef = useRef({active: false, moved: false, startX: 0, startY: 0, originX: 0, originY: 0});
@@ -386,8 +344,10 @@ export function EmpireMapView({
   pausedRef.current = paused;
   const liveFocusRoomRef = useRef(liveFocusRoom);
   liveFocusRoomRef.current = liveFocusRoom;
-  const hoveredTileRef = useRef(hoveredTile);
-  hoveredTileRef.current = hoveredTile;
+  const liveRenderModeRef = useRef(liveRenderMode);
+  liveRenderModeRef.current = liveRenderMode;
+  const hoveredRoomRef = useRef(null);
+  const hoveredTileRef = useRef(null);
   const pendingLiveRoomRef = useRef(pendingLiveRoom);
   pendingLiveRoomRef.current = pendingLiveRoom;
   const onLiveRoomChangeRef = useRef(onLiveRoomChange);
@@ -403,11 +363,26 @@ export function EmpireMapView({
   const focusSwitchTimerRef = useRef(null);
   const savedPreLiveViewRef = useRef(null);
   const liveRafRef = useRef(0);
+  const zoomDisplayRafRef = useRef(0);
+  const prewarmTriggeredRef = useRef(false);
   const snapshotReqIdRef = useRef(0);
   const detailReqIdRef = useRef(0);
   const fittedShardRef = useRef(null);
 
   const drawRef = useRef(null);
+
+  const updateFooterStatus = useCallback(() => {
+    const el = hoverStatusElRef.current;
+    if (!el) return;
+    const focus = liveFocusRoomRef.current;
+    const hRoom = hoveredRoomRef.current;
+    el.textContent = formatCanvasFooterText({
+      focusRoom: focus,
+      hoveredTile: hoveredTileRef.current,
+      hoveredRoom: hRoom,
+      roomObj: hRoom ? snapshotRef.current?.rooms?.[hRoom] || null : null,
+    });
+  }, []);
 
   const {
     roomState: liveRoomState,
@@ -420,6 +395,22 @@ export function EmpireMapView({
     roomName: liveFocusRoom,
     paused: paused || livePaused,
   });
+
+  // Idle prewarm for @screeps/renderer chunks, metadata & texture cache once map snapshot is ready
+  useEffect(() => {
+    if (!snapshot || prewarmTriggeredRef.current) return undefined;
+    prewarmTriggeredRef.current = true;
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(() => {
+        void prewarmOfficialRenderer();
+      }, {timeout: 1500});
+      return () => window.cancelIdleCallback?.(idleId);
+    }
+    const timer = setTimeout(() => {
+      void prewarmOfficialRenderer();
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [snapshot]);
 
   const syncDatasetCamera = useCallback((view = viewRef.current, focusRoom = liveFocusRoomRef.current) => {
     const vp = viewportRef.current;
@@ -451,18 +442,20 @@ export function EmpireMapView({
     const commit = targetRoom => {
       if (targetRoom === liveFocusRoomRef.current) return;
       liveFocusRoomRef.current = targetRoom;
+      hoveredTileRef.current = null;
+      stageControllerRef.current?.setHoveredTile(null);
       setLiveFocusRoom(targetRoom);
       setSelectedTile(null);
-      setHoveredTile(null);
       if (targetRoom) {
+        setLiveStageMounted(true);
         setSelectedRoom(targetRoom);
         setRightPanelMode('inspector');
       } else {
-        setLiveRenderMode('loading');
         setLiveRenderError(null);
       }
       syncDatasetCamera(viewRef.current, targetRoom);
       onLiveRoomChangeRef.current?.(targetRoom, activeShardRef.current);
+      updateFooterStatus();
       drawRef.current?.();
     };
 
@@ -1031,9 +1024,13 @@ export function EmpireMapView({
   const selectedDetail = selectedRoom ? roomDetailsMap.get(`${activeShard}/${selectedRoom}`) || null : null;
   const selectedRoomObj = selectedRoom ? snapshot?.rooms?.[selectedRoom] || null : null;
 
-  useEffect(() => {
-    drawRoomPreviewCanvas(previewCanvasRef.current, selectedDetail);
-  }, [selectedDetail, selectedRoom]);
+  const scheduleCellPxDisplay = useCallback(() => {
+    if (zoomDisplayRafRef.current) return;
+    zoomDisplayRafRef.current = requestAnimationFrame(() => {
+      zoomDisplayRafRef.current = 0;
+      setCellPxDisplay(Math.round(viewRef.current.cellPx));
+    });
+  }, []);
 
   const focusRoom = useCallback((roomName) => {
     const normalized = String(roomName || '').trim().toUpperCase();
@@ -1061,7 +1058,7 @@ export function EmpireMapView({
     syncLiveSubscription();
   }, [snapshot, evaluateSeamlessFocus, syncDatasetCamera, syncLiveSubscription]);
 
-  const zoomAt = useCallback((factor, pivotX, pivotY) => {
+  const zoomAt = useCallback((factor, pivotX, pivotY, {throttleDisplay = false} = {}) => {
     const vp = viewportRef.current;
     const view = viewRef.current;
     const oldCell = view.cellPx;
@@ -1079,13 +1076,25 @@ export function EmpireMapView({
       offsetY: py - wy * nextCell,
     };
     viewRef.current = nextView;
-    setCellPxDisplay(Math.round(nextCell));
+    if (nextCell >= 90 && !prewarmTriggeredRef.current) {
+      prewarmTriggeredRef.current = true;
+      void prewarmOfficialRenderer();
+    }
+    if (throttleDisplay) {
+      scheduleCellPxDisplay();
+    } else {
+      if (zoomDisplayRafRef.current) {
+        cancelAnimationFrame(zoomDisplayRafRef.current);
+        zoomDisplayRafRef.current = 0;
+      }
+      setCellPxDisplay(Math.round(nextCell));
+    }
     evaluateSeamlessFocus(nextView, {debounceSwitch: false});
     syncDatasetCamera(nextView, liveFocusRoomRef.current);
     drawRef.current?.();
     stageControllerRef.current?.syncCamera(nextView);
     syncLiveSubscription();
-  }, [evaluateSeamlessFocus, syncDatasetCamera, syncLiveSubscription]);
+  }, [evaluateSeamlessFocus, scheduleCellPxDisplay, syncDatasetCamera, syncLiveSubscription]);
 
   const drawCanvas = useCallback((pulsePhase = 0) => {
     const canvas = canvasRef.current;
@@ -1252,54 +1261,59 @@ export function EmpireMapView({
         ctx.fillRect(rx, ry, rw, rh);
       }
 
-      // Live roomMap2 overlay or static micro buildings on zoom
-      const liveMap = layers.liveUnits && cell >= LIVE_MAP_MIN_CELL_PX
-        ? liveMapDataRef.current.get(tileKey)
-        : null;
-      if (liveMap) {
-        drawLiveRoomMap2Overlay(ctx, liveMap, selfUserIdRef.current, rx, ry, rw, rh);
-      } else if (cell >= 24 && detail?.objects?.length) {
-        drawMicroBuildings(ctx, detail, rx, ry, rw, rh);
-      }
+      const isFocusRoom = focusRoom === room.roomName;
+      const skipFocusStaticOverlay = isFocusRoom && liveRenderModeRef.current !== 'loading';
 
-      // Border
-      ctx.strokeStyle = roleStyle.stroke;
-      ctx.lineWidth = room.role === 'owned' && layers.owned ? 2.2 : 1;
-      ctx.strokeRect(rx, ry, rw, rh);
-
-      if (layers.expand && room.isExpansionTarget) {
-        ctx.strokeStyle = '#4ade80';
-        ctx.lineWidth = 2.4;
-        ctx.strokeRect(rx + 1.5, ry + 1.5, Math.max(1, rw - 3), Math.max(1, rh - 3));
-      }
-
-      // Combat alert pulse marker
-      if (layers.combat && (room.remoteUnderAttack || (room.enemySquads?.length > 0) || room.hasInvaderCore || room.isRouteGarrison)) {
-        const isDanger = Boolean(room.remoteUnderAttack || room.enemySquads?.length || room.hasInvaderCore);
-        const dotX = sx + cell - pad - 6;
-        const dotY = sy + pad + 6;
-        const r = Math.max(3, Math.min(6, cell * 0.13));
-        if (isDanger) {
-          const pulseR = r + 3 + Math.sin(pulsePhase) * 2.5;
-          ctx.strokeStyle = 'rgba(244, 63, 94, 0.75)';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.arc(dotX, dotY, pulseR, 0, Math.PI * 2);
-          ctx.stroke();
+      // Live roomMap2 overlay or static micro buildings on zoom (skip inside active 1:1 WebGL focus room)
+      if (!skipFocusStaticOverlay) {
+        const liveMap = layers.liveUnits && cell >= LIVE_MAP_MIN_CELL_PX
+          ? liveMapDataRef.current.get(tileKey)
+          : null;
+        if (liveMap) {
+          drawLiveRoomMap2Overlay(ctx, liveMap, selfUserIdRef.current, rx, ry, rw, rh);
+        } else if (cell >= 24 && detail?.objects?.length) {
+          drawMicroBuildings(ctx, detail, rx, ry, rw, rh);
         }
-        ctx.fillStyle = isDanger ? '#f43f5e' : '#facc15';
-        ctx.beginPath();
-        ctx.arc(dotX, dotY, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
 
-      // Highway resources badge
-      if (layers.resources && (room.powerBank || room.deposit)) {
-        const r = Math.max(3, Math.min(5.5, cell * 0.12));
-        ctx.fillStyle = '#fb923c';
-        ctx.beginPath();
-        ctx.arc(sx + pad + r + 2, sy + cell - pad - r - 2, r, 0, Math.PI * 2);
-        ctx.fill();
+        // Border
+        ctx.strokeStyle = roleStyle.stroke;
+        ctx.lineWidth = room.role === 'owned' && layers.owned ? 2.2 : 1;
+        ctx.strokeRect(rx, ry, rw, rh);
+
+        if (layers.expand && room.isExpansionTarget) {
+          ctx.strokeStyle = '#4ade80';
+          ctx.lineWidth = 2.4;
+          ctx.strokeRect(rx + 1.5, ry + 1.5, Math.max(1, rw - 3), Math.max(1, rh - 3));
+        }
+
+        // Combat alert pulse marker
+        if (layers.combat && (room.remoteUnderAttack || (room.enemySquads?.length > 0) || room.hasInvaderCore || room.isRouteGarrison)) {
+          const isDanger = Boolean(room.remoteUnderAttack || room.enemySquads?.length || room.hasInvaderCore);
+          const dotX = sx + cell - pad - 6;
+          const dotY = sy + pad + 6;
+          const r = Math.max(3, Math.min(6, cell * 0.13));
+          if (isDanger) {
+            const pulseR = r + 3 + Math.sin(pulsePhase) * 2.5;
+            ctx.strokeStyle = 'rgba(244, 63, 94, 0.75)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(dotX, dotY, pulseR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.fillStyle = isDanger ? '#f43f5e' : '#facc15';
+          ctx.beginPath();
+          ctx.arc(dotX, dotY, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Highway resources badge
+        if (layers.resources && (room.powerBank || room.deposit)) {
+          const r = Math.max(3, Math.min(5.5, cell * 0.12));
+          ctx.fillStyle = '#fb923c';
+          ctx.beginPath();
+          ctx.arc(sx + pad + r + 2, sy + cell - pad - r - 2, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
 
@@ -1428,17 +1442,34 @@ export function EmpireMapView({
       });
     }
 
-    // 6. Hover & Selected room highlight
-    if (hoveredRoom && hoveredRoom !== focusRoom && rooms[hoveredRoom]) {
-      const hr = rooms[hoveredRoom];
+    // 6. Vignette dimming around active 1:1 focus room + Hover & Selected room highlight
+    if (focusRoom) {
+      const focusRect = computeRoomScreenRect({roomName: focusRoom, pan: view, cellPx: cell});
+      if (focusRect) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(8, 11, 17, 0.55)';
+        ctx.beginPath();
+        ctx.rect(RULER_LEFT, RULER_TOP, Math.max(0, width - RULER_LEFT), Math.max(0, height - RULER_TOP));
+        ctx.rect(focusRect.x, focusRect.y, focusRect.width, focusRect.height);
+        ctx.fill('evenodd');
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(focusRect.x + 0.5, focusRect.y + 0.5, Math.max(1, focusRect.width - 1), Math.max(1, focusRect.height - 1));
+        ctx.restore();
+      }
+    }
+
+    const hoveredName = hoveredRoomRef.current;
+    if (hoveredName && hoveredName !== focusRoom && rooms[hoveredName]) {
+      const hr = rooms[hoveredName];
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.strokeRect(view.offsetX + hr.wx * cell + 1, view.offsetY + hr.wy * cell + 1, Math.max(1, cell - 2), Math.max(1, cell - 2));
     }
     if (selectedRoom && selectedRoom !== focusRoom && rooms[selectedRoom]) {
       const sr = rooms[selectedRoom];
       ctx.strokeStyle = '#facc15';
-      ctx.lineWidth = 2.8;
+      ctx.lineWidth = 2.6;
       ctx.strokeRect(view.offsetX + sr.wx * cell + 0.5, view.offsetY + sr.wy * cell + 0.5, Math.max(1, cell - 1), Math.max(1, cell - 1));
     }
 
@@ -1477,7 +1508,7 @@ export function EmpireMapView({
     }
     ctx.fillStyle = '#64748b';
     ctx.fillText('坐标', RULER_LEFT / 2, RULER_TOP / 2);
-  }, [snapshot, layers, activeShard, roomDetailsMap, hoveredRoom, selectedRoom, roomByCoord, pumpTerrainQueue]);
+  }, [snapshot, layers, activeShard, roomDetailsMap, selectedRoom, roomByCoord, pumpTerrainQueue]);
 
   drawRef.current = drawCanvas;
 
@@ -1535,6 +1566,10 @@ export function EmpireMapView({
       cancelAnimationFrame(liveRafRef.current);
       liveRafRef.current = 0;
     }
+    if (zoomDisplayRafRef.current) {
+      cancelAnimationFrame(zoomDisplayRafRef.current);
+      zoomDisplayRafRef.current = 0;
+    }
     if (focusSwitchTimerRef.current) {
       clearTimeout(focusSwitchTimerRef.current);
       focusSwitchTimerRef.current = null;
@@ -1549,7 +1584,7 @@ export function EmpireMapView({
       e.preventDefault();
       const rect = vp.getBoundingClientRect();
       const factor = e.deltaY < 0 ? 1.15 : 0.87;
-      zoomAt(factor, e.clientX - rect.left, e.clientY - rect.top);
+      zoomAt(factor, e.clientX - rect.left, e.clientY - rect.top, {throttleDisplay: true});
     };
     vp.addEventListener('wheel', handleWheel, {passive: false});
     return () => vp.removeEventListener('wheel', handleWheel);
@@ -1613,184 +1648,276 @@ export function EmpireMapView({
   }, [liveFocusRoom]);
 
   const zoomPercent = Math.round((cellPxDisplay / DEFAULT_CELL_PX) * 100);
-  const hoveredObj = !liveFocusRoom && hoveredRoom ? snapshot?.rooms?.[hoveredRoom] : null;
   const summary = snapshot?.summary || {};
   const liveConnBadge = LIVE_CONNECTION_BADGE[liveConnStatus] || LIVE_CONNECTION_BADGE.connecting;
 
   return (
     <div
-      className="flex h-full min-h-[620px] flex-col gap-3 lg:min-h-0"
+      className="flex h-full min-h-[620px] flex-col gap-2.5 lg:min-h-0"
       data-view="empire-map"
       data-live-room={liveFocusRoom || ''}
     >
-      {/* Top Control Bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 shadow-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          {shardOptions.length > 1 ? (
-            <Tabs
-              value={activeShard}
-              onValueChange={nextShard => {
-                if (liveFocusRoomRef.current) exitLiveFocusRoom();
-                setActiveShard(nextShard);
-              }}
-            >
-              <TabsList>
-                {shardOptions.map(s => (
-                  <TabsTrigger key={s} value={s} data-empire-shard={s} className="font-mono">
-                    {s}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-          ) : (
-            <Badge
-              variant="secondary"
-              data-empire-shard={shardOptions[0] || activeShard}
-              className="h-7 px-2.5 font-mono text-xs"
-            >
-              {shardOptions[0] || activeShard}
-            </Badge>
-          )}
+      {/* Unified Single Top Control Bar (smoothly switches between Empire Map & 1:1 Focus Room) */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-border bg-card px-2.5 py-1.5 shadow-xs">
+        {!liveFocusRoom ? (
+          <>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {shardOptions.length > 1 ? (
+                <Tabs
+                  value={activeShard}
+                  onValueChange={nextShard => {
+                    if (liveFocusRoomRef.current) exitLiveFocusRoom();
+                    setActiveShard(nextShard);
+                  }}
+                >
+                  <TabsList className="h-7">
+                    {shardOptions.map(s => (
+                      <TabsTrigger key={s} value={s} data-empire-shard={s} className="h-6 px-2 font-mono text-[11px]">
+                        {s}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
+              ) : (
+                <Badge
+                  variant="secondary"
+                  data-empire-shard={shardOptions[0] || activeShard}
+                  className="h-7 px-2 font-mono text-[11px]"
+                >
+                  {shardOptions[0] || activeShard}
+                </Badge>
+              )}
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={loading}
-            data-empire-refresh="true"
-            onClick={() => loadSnapshot(activeShard, true)}
-          >
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-            <span>刷新快照</span>
-          </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                disabled={loading}
+                data-empire-refresh="true"
+                onClick={() => loadSnapshot(activeShard, true)}
+              >
+                <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+                <span>刷新</span>
+              </Button>
 
-          {refreshNote && (
-            <span className="hidden text-xs text-muted-foreground 2xl:inline">{refreshNote}</span>
-          )}
-        </div>
+              <div className="hidden items-center gap-1.5 border-l border-border pl-2 text-[11px] xl:flex">
+                <span className="text-muted-foreground">
+                  主房 <strong className="font-mono text-emerald-600 tabular-nums dark:text-emerald-400">{summary.ownedRooms ?? 0}</strong>
+                </span>
+                <span className="text-muted-foreground/40">·</span>
+                <span className="text-muted-foreground">
+                  外矿 <strong className="font-mono text-sky-600 tabular-nums dark:text-sky-400">{summary.activeRemotes ?? 0}</strong>
+                </span>
+                <span className="text-muted-foreground/40">·</span>
+                <span className="text-muted-foreground">
+                  告警 <strong className={cn('font-mono tabular-nums', (summary.attackedRooms ?? 0) > 0 ? 'text-rose-500' : 'text-foreground')}>{summary.attackedRooms ?? 0}</strong>
+                </span>
+                <span className="text-muted-foreground/40">·</span>
+                <span className="text-muted-foreground">
+                  已知 <strong className="font-mono text-foreground tabular-nums">{summary.knownRooms ?? 0}</strong>
+                </span>
+              </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <form onSubmit={handleSearchSubmit} className="relative w-36 sm:w-40">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={searchText}
-              onChange={e => setSearchText(e.target.value)}
-              placeholder="定位房间如 E43N29…"
-              className="pl-8 font-mono"
-            />
-          </form>
+              {!layers.liveUnits ? (
+                <Badge variant="secondary" className="h-6 px-1.5 text-[11px]" data-empire-live-status="paused">
+                  实时暂停
+                </Badge>
+              ) : cellPxDisplay < LIVE_MAP_MIN_CELL_PX ? (
+                <Badge variant="outline" className="h-6 px-1.5 text-[11px]" data-empire-live-status="zoom_out">
+                  36px+ 实时
+                </Badge>
+              ) : liveStreamStatus.connected ? (
+                <Badge
+                  variant={liveStreamStatus.wsAuthenticated ? 'success' : 'info'}
+                  className="h-6 px-1.5 text-[11px]"
+                  data-empire-live-status="active"
+                >
+                  {liveStreamStatus.wsAuthenticated ? 'WS' : '实时'} · {liveStreamStatus.roomCount}
+                </Badge>
+              ) : liveStreamStatus.mode === 'reconnecting' ? (
+                <Badge variant="warning" className="h-6 px-1.5 text-[11px]" data-empire-live-status="reconnecting">
+                  重连 · {liveStreamStatus.roomCount}
+                </Badge>
+              ) : (
+                <Badge variant="outline" className="h-6 px-1.5 text-[11px]" data-empire-live-status={liveStreamStatus.mode}>
+                  待命
+                </Badge>
+              )}
 
-          <Button type="button" variant="outline" size="sm" onClick={() => fitToOwnedCluster()} title="居中己方主房">
-            <Crosshair className="size-3.5" />
-            <span className="hidden sm:inline">居中主房</span>
-          </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => fitToAllRooms()} title="适应全图">
-            <Maximize2 className="size-3.5" />
-            <span className="hidden sm:inline">适应全图</span>
-          </Button>
+              {layers.mapVisual && (
+                <Badge
+                  variant={mapVisualStatus.count > 0 ? 'warning' : 'outline'}
+                  data-empire-map-visual-status={mapVisualStatus.count > 0 ? 'active' : mapVisualStatus.connected ? 'empty' : 'connecting'}
+                  className="h-6 px-1.5 font-mono text-[11px]"
+                >
+                  {mapVisualStatus.count > 0
+                    ? `MV·${mapVisualStatus.count}`
+                    : mapVisualStatus.connected
+                      ? 'MV·空'
+                      : 'MV…'}
+                </Badge>
+              )}
 
-          <div className="inline-flex items-center rounded-md border border-border bg-muted/50 p-0.5">
-            <button
-              type="button"
-              data-empire-zoom="out"
-              onClick={() => zoomAt(0.8)}
-              className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
-              title="缩小"
-            >
-              <ZoomOut className="size-3.5" />
-            </button>
-            <span
-              data-empire-zoom-label="true"
-              className="min-w-12 px-1.5 text-center font-mono text-[11px] text-foreground tabular-nums"
-            >
-              {zoomPercent}%
-            </span>
-            <button
-              type="button"
-              data-empire-zoom="in"
-              onClick={() => zoomAt(1.25)}
-              className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
-              title="放大"
-            >
-              <ZoomIn className="size-3.5" />
-            </button>
-          </div>
-        </div>
-      </div>
+              {refreshNote && (
+                <span className="hidden text-[11px] text-muted-foreground 2xl:inline">{refreshNote}</span>
+              )}
+            </div>
 
-      {/* KPI Strip */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
-        <div className="rounded-md border border-border bg-card px-2.5 py-1">
-          <span className="text-muted-foreground">已知房 </span>
-          <strong className="font-mono text-foreground tabular-nums">{summary.knownRooms ?? 0}</strong>
-        </div>
-        <div className="rounded-md border border-border bg-card px-2.5 py-1">
-          <span className="text-muted-foreground">己方主房 </span>
-          <strong className="font-mono text-emerald-600 tabular-nums dark:text-emerald-400">{summary.ownedRooms ?? 0}</strong>
-        </div>
-        <div className="rounded-md border border-border bg-card px-2.5 py-1">
-          <span className="text-muted-foreground">活跃外矿 </span>
-          <strong className="font-mono text-sky-600 tabular-nums dark:text-sky-400">{summary.activeRemotes ?? 0}</strong>
-        </div>
-        <div className="rounded-md border border-border bg-card px-2.5 py-1">
-          <span className="text-muted-foreground">战情告警 </span>
-          <strong className={cn('font-mono tabular-nums', (summary.attackedRooms ?? 0) > 0 ? 'text-rose-500' : 'text-foreground')}>
-            {summary.attackedRooms ?? 0}
-          </strong>
-        </div>
-        <div className="rounded-md border border-border bg-card px-2.5 py-1">
-          <span className="text-muted-foreground">扩房候选 </span>
-          <strong className="font-mono text-emerald-600 tabular-nums dark:text-emerald-400">{expandCandidates.length}</strong>
-        </div>
-        {!layers.liveUnits ? (
-          <Badge variant="secondary" data-empire-live-status="paused">
-            实时流已暂停
-          </Badge>
-        ) : cellPxDisplay < LIVE_MAP_MIN_CELL_PX ? (
-          <Badge variant="outline" data-empire-live-status="zoom_out">
-            放大至 36px+ 开启实时单位
-          </Badge>
-        ) : liveStreamStatus.connected ? (
-          <Badge
-            variant={liveStreamStatus.wsAuthenticated ? 'success' : 'info'}
-            data-empire-live-status="active"
-          >
-            {liveStreamStatus.wsAuthenticated ? 'WS 实时中' : '实时流已连'} · {liveStreamStatus.roomCount} 房
-          </Badge>
-        ) : liveStreamStatus.mode === 'reconnecting' ? (
-          <Badge variant="warning" data-empire-live-status="reconnecting">
-            实时流重连中 · {liveStreamStatus.roomCount} 房
-          </Badge>
+            <div className="flex flex-wrap items-center gap-1">
+              <form onSubmit={handleSearchSubmit} className="relative w-28 sm:w-32">
+                <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={searchText}
+                  onChange={e => setSearchText(e.target.value)}
+                  placeholder="定位 E43N29"
+                  className="h-7 pl-7 font-mono text-xs"
+                />
+              </form>
+
+              <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => fitToOwnedCluster()} title="居中己方主房">
+                <Crosshair className="size-3.5" />
+                <span className="hidden sm:inline">居中主房</span>
+              </Button>
+              <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => fitToAllRooms()} title="适应全图">
+                <Maximize2 className="size-3.5" />
+                <span className="hidden sm:inline">适应全图</span>
+              </Button>
+
+              <div className="inline-flex items-center rounded-md border border-border bg-muted/50 p-0.5">
+                <button
+                  type="button"
+                  data-empire-zoom="out"
+                  onClick={() => zoomAt(0.8)}
+                  className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
+                  title="缩小"
+                >
+                  <ZoomOut className="size-3.5" />
+                </button>
+                <span
+                  data-empire-zoom-label="true"
+                  className="min-w-12 px-1.5 text-center font-mono text-[11px] text-foreground tabular-nums"
+                >
+                  {zoomPercent}%
+                </span>
+                <button
+                  type="button"
+                  data-empire-zoom="in"
+                  onClick={() => zoomAt(1.25)}
+                  className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
+                  title="放大"
+                >
+                  <ZoomIn className="size-3.5" />
+                </button>
+              </div>
+            </div>
+          </>
         ) : (
-          <Badge variant="outline" data-empire-live-status={liveStreamStatus.mode}>
-            实时流待命
-          </Badge>
-        )}
+          <>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-live-back="true"
+                onClick={exitLiveFocusRoom}
+              >
+                <ArrowLeft className="size-3.5" />
+                <span>返回大地图</span>
+              </Button>
 
-        {layers.mapVisual && (
-          <Badge
-            variant={mapVisualStatus.count > 0 ? 'warning' : 'outline'}
-            data-empire-map-visual-status={mapVisualStatus.count > 0 ? 'active' : mapVisualStatus.connected ? 'empty' : 'connecting'}
-            className="font-mono text-[11px]"
-          >
-            {mapVisualStatus.count > 0
-              ? `MapVisual · ${mapVisualStatus.count} 图元`
-              : mapVisualStatus.connected
-                ? 'MapVisual · 无数据'
-                : 'MapVisual · 连接中'}
-          </Badge>
-        )}
+              <Badge variant="secondary" className="font-mono text-[11px]" data-empire-shard={activeShard}>
+                {activeShard}
+              </Badge>
 
-        {liveFocusRoom && (
-          <Badge variant="info" className="font-mono text-[11px]" data-empire-focus-badge={liveFocusRoom}>
-            1:1 焦点 · {liveFocusRoom}
-          </Badge>
-        )}
+              <span className="font-mono text-sm font-semibold text-foreground" data-empire-focus-badge={liveFocusRoom}>
+                {liveFocusRoom}
+              </span>
 
-        {snapshot?.meta?.gameTime != null && (
-          <span className="ml-auto font-mono text-[11px] text-muted-foreground tabular-nums">
-            {activeShard} · tick #{snapshot.meta.gameTime.toLocaleString('zh-CN')}
-          </span>
+              <Badge variant="secondary" className="font-mono text-[11px] tabular-nums" data-live-tick="true">
+                {liveRoomState?.gameTime != null ? `#${liveRoomState.gameTime.toLocaleString('zh-CN')}` : '首帧同步'}
+              </Badge>
+
+              <Badge variant={liveConnBadge.variant} data-live-connection={liveConnStatus}>
+                {liveConnBadge.label}
+              </Badge>
+
+              <Badge
+                variant={liveRenderMode === 'fallback' ? 'warning' : 'outline'}
+                data-live-render-mode={liveRenderMode}
+                data-live-render-error={liveRenderError || ''}
+                title={liveRenderError || undefined}
+              >
+                {liveRenderMode === 'fallback'
+                  ? 'Canvas 2D 回退'
+                  : liveRenderMode === 'webgl'
+                    ? 'WebGL 1:1'
+                    : '加载中…'}
+              </Badge>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => enterLiveFocusRoom(liveFocusRoom, {saveCurrentView: false})}
+                title="适应此房"
+              >
+                <Maximize2 className="size-3.5" />
+                <span className="hidden sm:inline">适应此房</span>
+              </Button>
+
+              <Button
+                type="button"
+                variant={showRoomVisual ? 'secondary' : 'outline'}
+                size="sm"
+                data-live-toggle-visual="true"
+                onClick={() => setShowRoomVisual(v => !v)}
+              >
+                {showRoomVisual ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+                <span>RoomVisual</span>
+              </Button>
+
+              <Button
+                type="button"
+                variant={livePaused ? 'secondary' : 'outline'}
+                size="sm"
+                data-live-toggle-pause="true"
+                onClick={() => setLivePaused(p => !p)}
+              >
+                {livePaused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
+                <span>{livePaused ? '恢复' : '暂停'}</span>
+              </Button>
+
+              <div className="inline-flex items-center rounded-md border border-border bg-muted/50 p-0.5">
+                <button
+                  type="button"
+                  data-empire-zoom="out"
+                  onClick={() => zoomAt(0.8)}
+                  className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
+                  title="缩小"
+                >
+                  <ZoomOut className="size-3.5" />
+                </button>
+                <span
+                  data-empire-zoom-label="true"
+                  className="min-w-12 px-1.5 text-center font-mono text-[11px] text-foreground tabular-nums"
+                >
+                  {zoomPercent}%
+                </span>
+                <button
+                  type="button"
+                  data-empire-zoom="in"
+                  onClick={() => zoomAt(1.25)}
+                  className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
+                  title="放大"
+                >
+                  <ZoomIn className="size-3.5" />
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </div>
 
@@ -1846,21 +1973,27 @@ export function EmpireMapView({
               const tile = getFocusTileAtPointer(e.clientX, e.clientY);
               const prev = hoveredTileRef.current;
               if ((tile?.x ?? -1) !== (prev?.x ?? -1) || (tile?.y ?? -1) !== (prev?.y ?? -1)) {
-                setHoveredTile(tile);
+                hoveredTileRef.current = tile;
+                stageControllerRef.current?.setHoveredTile(tile);
+                updateFooterStatus();
               }
               if (tile) {
-                if (hoveredRoom) setHoveredRoom(null);
+                if (hoveredRoomRef.current) {
+                  hoveredRoomRef.current = null;
+                  scheduleLiveCanvasDraw();
+                }
                 return;
               }
             } else if (hoveredTileRef.current) {
-              setHoveredTile(null);
+              hoveredTileRef.current = null;
+              stageControllerRef.current?.setHoveredTile(null);
             }
             const r = getRoomAtPointer(e.clientX, e.clientY);
             const nextName = r?.roomName || null;
-            if (nextName !== hoveredRoom) setHoveredRoom(nextName);
-            const rect = viewportRef.current?.getBoundingClientRect();
-            if (rect) {
-              setHoverPos({x: e.clientX - rect.left + 12, y: e.clientY - rect.top + 12});
+            if (nextName !== hoveredRoomRef.current) {
+              hoveredRoomRef.current = nextName;
+              updateFooterStatus();
+              scheduleLiveCanvasDraw();
             }
           }}
           onMouseUp={e => {
@@ -1886,8 +2019,17 @@ export function EmpireMapView({
           }}
           onMouseLeave={() => {
             dragRef.current.active = false;
-            setHoveredRoom(null);
-            setHoveredTile(null);
+            let needDraw = false;
+            if (hoveredRoomRef.current) {
+              hoveredRoomRef.current = null;
+              needDraw = true;
+            }
+            if (hoveredTileRef.current) {
+              hoveredTileRef.current = null;
+              stageControllerRef.current?.setHoveredTile(null);
+            }
+            updateFooterStatus();
+            if (needDraw) scheduleLiveCanvasDraw();
           }}
           onDoubleClick={e => {
             if (liveFocusRoomRef.current) {
@@ -1906,10 +2048,11 @@ export function EmpireMapView({
             className="block size-full cursor-grab active:cursor-grabbing"
           />
 
-          {/* Same-canvas 1:1 Official @screeps/renderer Focus Overlay (lazy-loaded only when zoomed in) */}
-          {liveFocusRoom && (
+          {/* Persistent 1:1 Official @screeps/renderer Focus Overlay (kept alive across exits for 0ms re-entry) */}
+          {liveStageMounted && (
             <Suspense fallback={null}>
               <LiveRoomStageLayer
+                active={Boolean(liveFocusRoom)}
                 shard={activeShard}
                 roomName={liveFocusRoom}
                 viewRef={viewRef}
@@ -1920,98 +2063,20 @@ export function EmpireMapView({
                 selfUserId={liveSelfUserId}
                 showVisual={showRoomVisual}
                 selectedTile={selectedTile}
-                hoveredTile={hoveredTile}
                 controllerRef={stageControllerRef}
                 onRenderModeChange={(mode, err) => {
+                  liveRenderModeRef.current = mode;
                   setLiveRenderMode(mode);
                   setLiveRenderError(err || null);
+                  drawRef.current?.();
                 }}
               />
             </Suspense>
           )}
 
-          {/* Floating 1:1 Live Room Controls when focus mode is active */}
+          {/* Minimal Edge-Hugging N / S / W / E Neighbor Triggers (low-intrusion, hover-brightened) */}
           {liveFocusRoom && (
             <>
-              <div
-                onMouseDown={e => e.stopPropagation()}
-                onDoubleClick={e => e.stopPropagation()}
-                className="absolute z-10 flex flex-wrap items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-950/90 px-2.5 py-1.5 text-xs text-zinc-100 shadow-lg backdrop-blur"
-                style={{left: RULER_LEFT + 10, top: RULER_TOP + 10}}
-              >
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2 text-[11px]"
-                  data-live-back="true"
-                  onClick={exitLiveFocusRoom}
-                >
-                  <ArrowLeft className="size-3.5" />
-                  <span>退回大地图</span>
-                </Button>
-
-                <span className="font-mono text-xs font-semibold text-white">{liveFocusRoom}</span>
-
-                <Badge variant="secondary" className="font-mono text-[11px] tabular-nums" data-live-tick="true">
-                  {liveRoomState?.gameTime != null ? `#${liveRoomState.gameTime.toLocaleString('zh-CN')}` : '首帧同步'}
-                </Badge>
-
-                <Badge variant={liveConnBadge.variant} data-live-connection={liveConnStatus}>
-                  {liveConnBadge.label}
-                </Badge>
-
-                <Badge
-                  variant={liveRenderMode === 'fallback' ? 'warning' : 'outline'}
-                  data-live-render-mode={liveRenderMode}
-                  data-live-render-error={liveRenderError || ''}
-                  title={liveRenderError || undefined}
-                >
-                  {liveRenderMode === 'fallback'
-                    ? 'Canvas 2D 回退'
-                    : liveRenderMode === 'webgl'
-                      ? 'WebGL 1:1'
-                      : '加载中…'}
-                </Badge>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2 text-[11px]"
-                  onClick={() => enterLiveFocusRoom(liveFocusRoom, {saveCurrentView: false})}
-                  title="适应此房"
-                >
-                  <Maximize2 className="size-3" />
-                  <span className="hidden sm:inline">适应此房</span>
-                </Button>
-
-                <Button
-                  type="button"
-                  variant={showRoomVisual ? 'secondary' : 'outline'}
-                  size="sm"
-                  className="h-7 px-2 text-[11px]"
-                  data-live-toggle-visual="true"
-                  onClick={() => setShowRoomVisual(v => !v)}
-                >
-                  {showRoomVisual ? <Eye className="size-3" /> : <EyeOff className="size-3" />}
-                  <span>RoomVisual</span>
-                </Button>
-
-                <Button
-                  type="button"
-                  variant={livePaused ? 'secondary' : 'outline'}
-                  size="sm"
-                  className="h-7 px-2 text-[11px]"
-                  data-live-toggle-pause="true"
-                  onClick={() => setLivePaused(p => !p)}
-                >
-                  {livePaused ? <Play className="size-3" /> : <Pause className="size-3" />}
-                  <span>{livePaused ? '恢复' : '暂停'}</span>
-                </Button>
-              </div>
-
-              {/* N / S / W / E Neighbor Jump Buttons */}
               {focusNeighbors.N && (
                 <button
                   type="button"
@@ -2019,10 +2084,10 @@ export function EmpireMapView({
                   onMouseDown={e => e.stopPropagation()}
                   onDoubleClick={e => e.stopPropagation()}
                   onClick={e => { e.stopPropagation(); enterLiveFocusRoom(focusNeighbors.N, {saveCurrentView: false}); }}
-                  style={{left: `calc(50% + ${RULER_LEFT / 2}px)`, top: RULER_TOP + 54}}
-                  className="absolute z-10 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/15 bg-zinc-900/85 px-2.5 py-1 font-mono text-[11px] text-zinc-200 shadow backdrop-blur transition hover:border-sky-400/60 hover:bg-zinc-800 hover:text-white"
+                  style={{left: `calc(50% + ${RULER_LEFT / 2}px)`, top: RULER_TOP + 6}}
+                  className="absolute z-10 inline-flex -translate-x-1/2 items-center gap-0.5 rounded border border-white/10 bg-zinc-950/60 px-2 py-0.5 font-mono text-[10px] text-zinc-300 opacity-45 transition hover:border-sky-400/60 hover:bg-zinc-900/90 hover:text-white hover:opacity-100"
                 >
-                  <ArrowUp className="size-3" />
+                  <ArrowUp className="size-2.5" />
                   <span>{focusNeighbors.N}</span>
                 </button>
               )}
@@ -2034,9 +2099,9 @@ export function EmpireMapView({
                   onDoubleClick={e => e.stopPropagation()}
                   onClick={e => { e.stopPropagation(); enterLiveFocusRoom(focusNeighbors.S, {saveCurrentView: false}); }}
                   style={{left: `calc(50% + ${RULER_LEFT / 2}px)`}}
-                  className="absolute bottom-8 z-10 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/15 bg-zinc-900/85 px-2.5 py-1 font-mono text-[11px] text-zinc-200 shadow backdrop-blur transition hover:border-sky-400/60 hover:bg-zinc-800 hover:text-white"
+                  className="absolute bottom-7 z-10 inline-flex -translate-x-1/2 items-center gap-0.5 rounded border border-white/10 bg-zinc-950/60 px-2 py-0.5 font-mono text-[10px] text-zinc-300 opacity-45 transition hover:border-sky-400/60 hover:bg-zinc-900/90 hover:text-white hover:opacity-100"
                 >
-                  <ArrowDown className="size-3" />
+                  <ArrowDown className="size-2.5" />
                   <span>{focusNeighbors.S}</span>
                 </button>
               )}
@@ -2047,10 +2112,10 @@ export function EmpireMapView({
                   onMouseDown={e => e.stopPropagation()}
                   onDoubleClick={e => e.stopPropagation()}
                   onClick={e => { e.stopPropagation(); enterLiveFocusRoom(focusNeighbors.W, {saveCurrentView: false}); }}
-                  style={{left: RULER_LEFT + 10, top: `calc(50% + ${RULER_TOP / 2}px)`}}
-                  className="absolute z-10 inline-flex -translate-y-1/2 items-center gap-1 rounded-full border border-white/15 bg-zinc-900/85 px-2 py-1 font-mono text-[11px] text-zinc-200 shadow backdrop-blur transition hover:border-sky-400/60 hover:bg-zinc-800 hover:text-white"
+                  style={{left: RULER_LEFT + 6, top: `calc(50% + ${RULER_TOP / 2}px)`}}
+                  className="absolute z-10 inline-flex -translate-y-1/2 items-center gap-0.5 rounded border border-white/10 bg-zinc-950/60 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 opacity-45 transition hover:border-sky-400/60 hover:bg-zinc-900/90 hover:text-white hover:opacity-100"
                 >
-                  <ArrowLeft className="size-3" />
+                  <ArrowLeft className="size-2.5" />
                   <span>{focusNeighbors.W}</span>
                 </button>
               )}
@@ -2062,38 +2127,21 @@ export function EmpireMapView({
                   onDoubleClick={e => e.stopPropagation()}
                   onClick={e => { e.stopPropagation(); enterLiveFocusRoom(focusNeighbors.E, {saveCurrentView: false}); }}
                   style={{top: `calc(50% + ${RULER_TOP / 2}px)`}}
-                  className="absolute right-2 z-10 inline-flex -translate-y-1/2 items-center gap-1 rounded-full border border-white/15 bg-zinc-900/85 px-2 py-1 font-mono text-[11px] text-zinc-200 shadow backdrop-blur transition hover:border-sky-400/60 hover:bg-zinc-800 hover:text-white"
+                  className="absolute right-1.5 z-10 inline-flex -translate-y-1/2 items-center gap-0.5 rounded border border-white/10 bg-zinc-950/60 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 opacity-45 transition hover:border-sky-400/60 hover:bg-zinc-900/90 hover:text-white hover:opacity-100"
                 >
                   <span>{focusNeighbors.E}</span>
-                  <ArrowRight className="size-3" />
+                  <ArrowRight className="size-2.5" />
                 </button>
               )}
             </>
           )}
 
-          {hoveredObj && (
-            <div
-              className="pointer-events-none absolute z-10 max-w-56 rounded-lg bg-zinc-900/95 px-2.5 py-2 text-[11px] text-zinc-200 shadow-lg ring-1 ring-white/15 backdrop-blur"
-              style={{left: Math.min(hoverPos.x, 420), top: Math.min(hoverPos.y, 420)}}
-            >
-              <div className="flex items-center justify-between gap-2 font-mono font-semibold text-white">
-                <span>{hoveredObj.roomName}</span>
-                <span className="text-sky-400">{(ROLE_META[hoveredObj.role] || ROLE_META.neutral).label}</span>
-              </div>
-              <div className="mt-1 space-y-0.5 text-zinc-400">
-                {hoveredObj.owner && <div>房主：{hoveredObj.owner} (RCL {hoveredObj.rcl})</div>}
-                {hoveredObj.mineral && <div>矿物：{hoveredObj.mineral.label} ({hoveredObj.mineral.type})</div>}
-                {hoveredObj.remoteNetValue != null && <div>外矿净值：{hoveredObj.remoteNetValue.toFixed(1)}/t</div>}
-                {hoveredObj.expansionScore > 0 && <div>扩房评分：{hoveredObj.expansionScore.toFixed(2)}</div>}
-                {hoveredObj.remoteUnderAttack && <div className="text-rose-400">存在敌情告警</div>}
-              </div>
-            </div>
-          )}
-
-          <div className="pointer-events-none absolute bottom-2 left-12 z-10 rounded-md bg-zinc-950/85 px-2 py-0.5 font-mono text-[10px] text-zinc-400 ring-1 ring-white/10">
-            {liveFocusRoom
-              ? (hoveredTile ? `${liveFocusRoom} (${hoveredTile.x}, ${hoveredTile.y})` : '拖拽跨房 · 滚轮缩放 · 点击瓦片检视 · Esc 退回大地图')
-              : '拖拽平移 · 滚轮放大无缝进入 1:1 房间 · 点击选中 · 双击聚焦'}
+          <div
+            ref={hoverStatusElRef}
+            data-empire-footer-status="true"
+            className="pointer-events-none absolute bottom-2 left-12 z-10 rounded-md bg-zinc-950/80 px-2 py-0.5 font-mono text-[10px] text-zinc-300 ring-1 ring-white/10"
+          >
+            {formatCanvasFooterText({focusRoom: liveFocusRoom, hoveredTile: null, hoveredRoom: null, roomObj: null})}
           </div>
         </div>
 
@@ -2201,48 +2249,42 @@ export function EmpireMapView({
 
                 <CardContent className="px-3.5">
                   {selectedRoomObj ? (
-                    <div className="space-y-3">
-                      <div className="flex gap-3">
-                        <canvas
-                          ref={previewCanvasRef}
-                          width={150}
-                          height={150}
-                          className="size-[92px] shrink-0 rounded-lg border border-border bg-[#090d14]"
-                        />
-                        <div className="min-w-0 flex-1 space-y-1 text-[11px]">
-                          <div className="flex justify-between gap-1">
-                            <span className="text-muted-foreground">房主</span>
-                            <span className="truncate font-mono text-foreground">{selectedRoomObj.owner || selectedRoomObj.reservedBy || '无主'}</span>
-                          </div>
-                          <div className="flex justify-between gap-1">
-                            <span className="text-muted-foreground">RCL / 类型</span>
-                            <span className="font-mono text-foreground tabular-nums">
-                              {selectedRoomObj.rcl > 0 ? `RCL ${selectedRoomObj.rcl}` : (KIND_LABELS[selectedRoomObj.kind] || selectedRoomObj.kind)}
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-1">
-                            <span className="text-muted-foreground">矿物 / 状态</span>
-                            <span className="font-mono text-foreground">
-                              {selectedRoomObj.mineral ? `${selectedRoomObj.mineral.type}` : '—'} · {STATUS_LABELS[selectedRoomObj.mapStatus] || selectedRoomObj.mapStatus}
-                            </span>
-                          </div>
-                          {selectedRoomObj.expansionScore > 0 && (
-                            <div className="flex justify-between gap-1">
-                              <span className="text-muted-foreground">扩房评分</span>
-                              <span className="font-mono font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
-                                {selectedRoomObj.expansionScore.toFixed(2)}
-                              </span>
-                            </div>
-                          )}
-                          {selectedRoomObj.remoteNetValue != null && (
-                            <div className="flex justify-between gap-1">
-                              <span className="text-muted-foreground">外矿净收益</span>
-                              <span className="font-mono text-sky-600 tabular-nums dark:text-sky-400">
-                                {selectedRoomObj.remoteNetValue.toFixed(2)}/t
-                              </span>
-                            </div>
-                          )}
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-border bg-muted/25 p-2.5 text-[11px]">
+                        <div className="flex justify-between gap-1">
+                          <span className="text-muted-foreground">房主</span>
+                          <span className="truncate font-mono text-foreground">{selectedRoomObj.owner || selectedRoomObj.reservedBy || '无主'}</span>
                         </div>
+                        <div className="flex justify-between gap-1">
+                          <span className="text-muted-foreground">等级/类型</span>
+                          <span className="font-mono text-foreground tabular-nums">
+                            {selectedRoomObj.rcl > 0 ? `RCL ${selectedRoomObj.rcl}` : (KIND_LABELS[selectedRoomObj.kind] || selectedRoomObj.kind)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-1">
+                          <span className="text-muted-foreground">矿物</span>
+                          <span className="font-mono text-foreground">{selectedRoomObj.mineral ? selectedRoomObj.mineral.type : '—'}</span>
+                        </div>
+                        <div className="flex justify-between gap-1">
+                          <span className="text-muted-foreground">状态</span>
+                          <span className="font-mono text-foreground">{STATUS_LABELS[selectedRoomObj.mapStatus] || selectedRoomObj.mapStatus}</span>
+                        </div>
+                        {selectedRoomObj.expansionScore > 0 && (
+                          <div className="flex justify-between gap-1">
+                            <span className="text-muted-foreground">扩房评分</span>
+                            <span className="font-mono font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
+                              {selectedRoomObj.expansionScore.toFixed(2)}
+                            </span>
+                          </div>
+                        )}
+                        {selectedRoomObj.remoteNetValue != null && (
+                          <div className="flex justify-between gap-1">
+                            <span className="text-muted-foreground">外矿净收益</span>
+                            <span className="font-mono text-sky-600 tabular-nums dark:text-sky-400">
+                              {selectedRoomObj.remoteNetValue.toFixed(2)}/t
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       {detailError && (

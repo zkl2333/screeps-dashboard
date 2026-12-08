@@ -825,9 +825,9 @@ try {
   });
   await page.locator('[data-live-tick="true"]').getByText(/78,497,172/).waitFor({timeout: 10_000});
 
-  // Press Esc to return to Empire Map and verify pan/zoom state preserved & stage unmounted
+  // Press Esc to return to Empire Map and verify pan/zoom state preserved & stage hidden (kept warm for instant re-entry)
   await page.keyboard.press('Escape');
-  await page.locator('[data-live-stage-layer="true"]').waitFor({state: 'detached', timeout: 10_000});
+  await page.locator('[data-live-stage-layer="true"][data-live-stage-active="false"]').waitFor({state: 'hidden', timeout: 10_000});
   assert.equal(await page.locator('[data-empire-zoom-label="true"]').textContent(), zoomAfter);
 
   // Click "在规划器中模拟此房" (currently E44N29 after neighbor jump) to jump to View 5 (Plan Sim)

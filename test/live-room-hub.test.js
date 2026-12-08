@@ -294,3 +294,75 @@ test('LiveRoomHub subscribeMapVisual shares one WS subscription per shard, cache
   assert.deepEqual(wsClient.unsubscribeCalls, ['mapVisual:u-mv/shard2']);
   hub.close();
 });
+
+test('LiveRoomHub keeps roomPools warm during grace period, replays snapshot instantly on re-subscribe, and LRU-evicts idle pools instead of 429', async () => {
+  const wsClient = createFakeWsClient();
+  let clock = 1_000;
+  const hub = new LiveRoomHub({
+    wsClient,
+    defaultShard: 'shard2',
+    maxActiveRoomStreams: 2,
+    roomUnsubscribeGraceMs: 80,
+    now: () => clock,
+    dashboard: {
+      async getRoomTerrain(room, shard) {
+        return {shard, room, terrain: '0'.repeat(2500)};
+      },
+    },
+  });
+
+  // Subscribe E43N29 and emit frame
+  const evts1 = [];
+  const sub1 = hub.subscribeRoom({shard: 'shard2', room: 'E43N29', onEvent: evt => evts1.push(evt)});
+  await new Promise(resolve => setTimeout(resolve, 10));
+  wsClient.emitFrame('room:shard2/E43N29', {
+    gameTime: 500,
+    objects: {sp1: {type: 'spawn', x: 25, y: 25}},
+  });
+  assert.equal(evts1.length, 1);
+  assert.equal(evts1[0].event, 'room_snapshot');
+
+  // Unsubscribe E43N29 -> enters warm grace, NOT immediately unsubscribed
+  clock = 1_100;
+  sub1.unsubscribe();
+  assert.equal(wsClient.unsubscribeCalls.length, 0);
+  assert.equal(hub.getStatus().activeRoomChannels, 0);
+  assert.equal(hub.getStatus().warmRoomChannels, 1);
+
+  // Frame arriving during grace updates cached state
+  wsClient.emitFrame('room:shard2/E43N29', {
+    gameTime: 501,
+    objects: {sp1: {x: 26}},
+  });
+
+  // Re-subscribe E43N29 within grace -> immediate room_snapshot with latest state, no new WS subscribe
+  const evtsRejoin = [];
+  const sub1b = hub.subscribeRoom({shard: 'shard2', room: 'E43N29', onEvent: evt => evtsRejoin.push(evt)});
+  assert.equal(evtsRejoin.length, 1);
+  assert.equal(evtsRejoin[0].event, 'room_snapshot');
+  assert.equal(evtsRejoin[0].data.gameTime, 501);
+  assert.equal(evtsRejoin[0].data.objects.sp1.x, 26);
+  assert.equal(wsClient.subscribeCalls.length, 1);
+
+  // Move sub1b to idle at t=1200, subscribe E44N28 and move it to idle at t=1300
+  clock = 1_200;
+  sub1b.unsubscribe();
+  const sub2 = hub.subscribeRoom({shard: 'shard2', room: 'E44N28', onEvent: () => {}});
+  clock = 1_300;
+  sub2.unsubscribe();
+  assert.equal(hub.getStatus().warmRoomChannels, 2);
+
+  // Subscribing a 3rd room (maxActiveRoomStreams=2) should evict oldest idle (E43N29) instead of throwing 429
+  const sub3 = hub.subscribeRoom({shard: 'shard2', room: 'E45N28', onEvent: () => {}});
+  assert.ok(wsClient.unsubscribeCalls.includes('room:shard2/E43N29'));
+  assert.equal(hub.getStatus().activeRoomChannels, 1);
+  assert.equal(hub.getStatus().warmRoomChannels, 1);
+
+  // Wait past grace period so E44N28 expires naturally
+  await new Promise(resolve => setTimeout(resolve, 110));
+  assert.ok(wsClient.unsubscribeCalls.includes('room:shard2/E44N28'));
+  assert.equal(hub.getStatus().warmRoomChannels, 0);
+
+  sub3.unsubscribe();
+  hub.close();
+});

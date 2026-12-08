@@ -1,9 +1,10 @@
-import {SCREEPS_RESOURCE_MAP} from '@/lib/screeps-renderer-assets';
+import {SCREEPS_RESOURCE_MAP} from './screeps-renderer-assets.js';
 
 export const SCREEPS_VIEW_BOX = 5000;
 export const SCREEPS_CELL_SIZE = 100;
 
 let rendererBundlePromise = null;
+let prewarmPromise = null;
 let badgeLoaderRegistered = false;
 
 export function ensureBadgeSvgLoader(PIXI) {
@@ -69,6 +70,44 @@ export async function loadOfficialRendererBundle() {
     });
   }
   return await rendererBundlePromise;
+}
+
+export async function prewarmAssetsIntoPixi(PIXI, resourceMap = SCREEPS_RESOURCE_MAP) {
+  const assets = PIXI?.Assets;
+  if (!assets) return false;
+  const keys = Object.keys(resourceMap || {});
+  for (const key of keys) {
+    try {
+      if (!assets.resolver?.hasKey?.(key)) {
+        assets.add({alias: key, src: resourceMap[key]});
+      }
+    } catch {
+      // ignore duplicate resolver key
+    }
+  }
+  if (typeof assets.backgroundLoad === 'function') {
+    await assets.backgroundLoad(keys);
+    return true;
+  }
+  if (typeof assets.load === 'function') {
+    const batchSize = 16;
+    for (let i = 0; i < keys.length; i += batchSize) {
+      await assets.load(keys.slice(i, i + batchSize));
+    }
+    return true;
+  }
+  return false;
+}
+
+export function prewarmOfficialRenderer() {
+  if (prewarmPromise) return prewarmPromise;
+  prewarmPromise = (async () => {
+    const {PIXI} = await loadOfficialRendererBundle();
+    await prewarmAssetsIntoPixi(PIXI, SCREEPS_RESOURCE_MAP);
+  })().catch(() => {
+    prewarmPromise = null;
+  });
+  return prewarmPromise;
 }
 
 export async function createOfficialGameRenderer({width, height, selfUserId = null}) {

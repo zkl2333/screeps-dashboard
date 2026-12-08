@@ -10,6 +10,9 @@ import {
   selectObjectsAtTile,
   summarizeRoomObject,
 } from '../frontend/lib/live-room-helpers.js';
+import {createLiveRoomStreamCache} from '../frontend/lib/live-room-stream-cache.js';
+import {prewarmAssetsIntoPixi} from '../frontend/lib/official-renderer-loader.js';
+import {prepareRendererState} from '../frontend/lib/screeps-renderer-assets.js';
 
 test('computeNeighborRoomName handles normal rooms, 0-axis crossings, and invalid inputs', () => {
   assert.equal(computeNeighborRoomName('E43N29', 1, 0), 'E44N29');
@@ -183,4 +186,73 @@ test('summarizeRoomObject produces Chinese official terminology, body/boost coun
   const spawnSummary = summarizeRoomObject({type: 'spawn', name: 'Spawn1', x: 25, y: 25, spawning: {name: 'H_1', spawnTime: 1012}}, users, 1000);
   assert.equal(spawnSummary.title, '母巢');
   assert.equal(spawnSummary.timers[0].ticks, 12);
+});
+
+test('createLiveRoomStreamCache handles LRU eviction, TTL expiration, and terrain preservation', () => {
+  const cache = createLiveRoomStreamCache({maxEntries: 2, ttlMs: 1000});
+  const terrainA = '0'.repeat(2500);
+  const stateA = {gameTime: 100, objects: {sp1: {type: 'spawn'}}};
+  const stateB = {gameTime: 200, objects: {sp2: {type: 'spawn'}}};
+  const stateC = {gameTime: 300, objects: {sp3: {type: 'spawn'}}};
+
+  cache.set('shard2', 'E43N29', {roomState: stateA, terrain: terrainA, selfUserId: 'u1'}, 10_000);
+  cache.set('shard2', 'E44N28', {roomState: stateB, selfUserId: 'u1'}, 10_100);
+
+  // Touch E43N29 so E44N28 becomes LRU
+  const hitA = cache.get('shard2', 'E43N29', 10_200);
+  assert.equal(hitA.roomState.gameTime, 100);
+  assert.equal(hitA.terrain, terrainA);
+
+  // Update without terrain preserves previous valid terrain
+  cache.set('shard2', 'E43N29', {roomState: {...stateA, gameTime: 101}}, 10_250);
+  assert.equal(cache.get('shard2', 'E43N29', 10_300).terrain, terrainA);
+
+  // Adding 3rd entry evicts E44N28 (LRU)
+  cache.set('shard2', 'E45N28', {roomState: stateC}, 10_400);
+  assert.equal(cache.size(), 2);
+  assert.equal(cache.get('shard2', 'E44N28', 10_400), null);
+  assert.ok(cache.get('shard2', 'E43N29', 10_400));
+
+  // Expired entry returns null
+  assert.equal(cache.get('shard2', 'E43N29', 11_500), null);
+});
+
+test('prewarmAssetsIntoPixi adds missing aliases and calls backgroundLoad', async () => {
+  const added = [];
+  const bgLoaded = [];
+  const fakePixi = {
+    Assets: {
+      resolver: {
+        hasKey: key => key === 'spawn',
+      },
+      add(entry) {
+        added.push(entry);
+      },
+      async backgroundLoad(keys) {
+        bgLoaded.push(...keys);
+      },
+    },
+  };
+
+  const ok = await prewarmAssetsIntoPixi(fakePixi, {spawn: '/a/spawn.svg', tower: '/a/tower.svg'});
+  assert.equal(ok, true);
+  assert.deepEqual(added, [{alias: 'tower', src: '/a/tower.svg'}]);
+  assert.deepEqual(bgLoaded, ['spawn', 'tower']);
+});
+
+test('prepareRendererState normalizes missing actionLog on structures and creeps', () => {
+  const prepared = prepareRendererState({
+    roomName: 'E43N29',
+    gameTime: 500,
+    objects: {
+      tw1: {type: 'tower', x: 20, y: 20, store: {energy: 500}},
+      c1: {type: 'creep', x: 21, y: 21},
+    },
+  });
+  const tw = prepared.objects.find(o => o.type === 'tower');
+  const cr = prepared.objects.find(o => o.type === 'creep');
+  assert.deepEqual(tw.actionLog, {});
+  assert.deepEqual(cr.actionLog, {});
+  assert.deepEqual(cr.body, []);
+  assert.deepEqual(cr.store, {});
 });

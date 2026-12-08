@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {extname, resolve, sep} from 'node:path';
@@ -31,6 +32,41 @@ function sendSvg(response, status, svgText) {
     'X-Content-Type-Options': 'nosniff',
   });
   response.end(svgText);
+}
+
+function sendStaticAsset(request, response, {requestPath, filePath, content, isHtml = false}) {
+  const ext = extname(filePath).toLowerCase();
+  const contentType = isHtml ? CONTENT_TYPES['.html'] : (CONTENT_TYPES[ext] || 'application/octet-stream');
+  const cacheControl = isHtml || ext === '.html'
+    ? 'no-cache'
+    : requestPath.startsWith('/screeps-assets/')
+      ? 'public, max-age=86400, immutable'
+      : requestPath.startsWith('/assets/')
+        ? 'public, max-age=31536000, immutable'
+        : 'public, max-age=3600';
+
+  const etag = `"${createHash('sha1').update(content).digest('base64url').slice(0, 16)}"`;
+  const ifNoneMatch = String(request.headers['if-none-match'] || '').trim();
+  const matched = ifNoneMatch === '*' || ifNoneMatch
+    .split(',')
+    .map(tag => tag.trim().replace(/^W\//, ''))
+    .includes(etag);
+
+  const headers = {
+    'Content-Type': contentType,
+    'Cache-Control': cacheControl,
+    ETag: etag,
+    'X-Content-Type-Options': 'nosniff',
+  };
+
+  if (matched) {
+    response.writeHead(304, headers);
+    response.end();
+    return;
+  }
+
+  response.writeHead(200, headers);
+  response.end(content);
 }
 
 function startLiveSseStream(request, response, liveSseClosers, subscribeFn, buildConnectedPayload) {
@@ -597,13 +633,22 @@ export function createHttpServer({
       if (filePath !== root && !filePath.startsWith(`${root}${sep}`)) return sendJson(response, 403, {error: 'Forbidden'});
       try {
         const content = await readFile(filePath);
-        response.writeHead(200, {'Content-Type': CONTENT_TYPES[extname(filePath)] || 'application/octet-stream'});
-        response.end(content);
+        sendStaticAsset(request, response, {
+          requestPath: path,
+          filePath,
+          content,
+          isHtml: relative === 'index.html',
+        });
       } catch (error) {
         if (error.code !== 'ENOENT') throw error;
-        const content = await readFile(resolve(root, 'index.html'));
-        response.writeHead(200, {'Content-Type': CONTENT_TYPES['.html']});
-        response.end(content);
+        const fallbackPath = resolve(root, 'index.html');
+        const content = await readFile(fallbackPath);
+        sendStaticAsset(request, response, {
+          requestPath: '/index.html',
+          filePath: fallbackPath,
+          content,
+          isHtml: true,
+        });
       }
     } catch (error) {
       sendJson(response, error.statusCode || 502, {error: error.message});

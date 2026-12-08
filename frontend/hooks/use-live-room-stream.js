@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {applyClientRoomDelta} from '@/lib/live-room-helpers';
-import {isValidTerrainString, seedRoomTerrainCache} from '@/lib/terrain-cache';
+import {defaultLiveRoomStreamCache} from '@/lib/live-room-stream-cache';
+import {getCachedRoomTerrain, isValidTerrainString, seedRoomTerrainCache} from '@/lib/terrain-cache';
 
 export function useLiveRoomStream({
   shard,
@@ -37,10 +38,31 @@ export function useLiveRoomStream({
       return undefined;
     }
 
-    roomStateRef.current = null;
-    terrainRef.current = null;
-    setRoomState(null);
-    setTerrain(null);
+    const cached = defaultLiveRoomStreamCache.get(shard, roomName);
+    const cachedTerrain = isValidTerrainString(cached?.terrain)
+      ? cached.terrain
+      : getCachedRoomTerrain(roomName, shard);
+
+    if (cached?.roomState) {
+      roomStateRef.current = cached.roomState;
+      setRoomState(cached.roomState);
+      if (cached.selfUserId) {
+        selfUserIdRef.current = cached.selfUserId;
+        setSelfUserId(cached.selfUserId);
+      }
+    } else {
+      roomStateRef.current = null;
+      setRoomState(null);
+    }
+
+    if (isValidTerrainString(cachedTerrain)) {
+      terrainRef.current = cachedTerrain;
+      setTerrain(cachedTerrain);
+    } else {
+      terrainRef.current = null;
+      setTerrain(null);
+    }
+
     setStreamError(null);
 
     if (paused) {
@@ -95,6 +117,11 @@ export function useLiveRoomStream({
           info: payload.info || {},
         });
         roomStateRef.current = nextState;
+        defaultLiveRoomStreamCache.set(shard, roomName, {
+          roomState: nextState,
+          terrain: terrainRef.current,
+          selfUserId: selfUserIdRef.current,
+        });
         setRoomState(nextState);
         setConnStatus('active');
         setStreamError(null);
@@ -114,6 +141,11 @@ export function useLiveRoomStream({
         }
         const nextState = applyClientRoomDelta(roomStateRef.current, delta);
         roomStateRef.current = nextState;
+        defaultLiveRoomStreamCache.set(shard, roomName, {
+          roomState: nextState,
+          terrain: terrainRef.current,
+          selfUserId: selfUserIdRef.current,
+        });
         setRoomState(nextState);
         setConnStatus('active');
         onDeltaRef.current?.(nextState, terrainRef.current, selfUserIdRef.current);

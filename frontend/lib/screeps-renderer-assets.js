@@ -227,6 +227,15 @@ export function prepareRendererState({
         if (!Number.isFinite(Number(item.storeCapacity))) item.storeCapacity = 50;
         if (!Array.isArray(item.body)) item.body = [];
       }
+      if (
+        item.type === 'tower'
+        || item.type === 'creep'
+        || item.type === 'powerCreep'
+        || item.type === 'lab'
+        || item.type === 'spawn'
+      ) {
+        if (!item.actionLog || typeof item.actionLog !== 'object') item.actionLog = {};
+      }
       objectsArray.push(item);
     }
   }

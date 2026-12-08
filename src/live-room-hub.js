@@ -23,6 +23,7 @@ export class LiveRoomHub {
     maxMapRoomsPerClient = 25,
     maxActiveRoomStreams = 4,
     unsubscribeGraceMs = 4000,
+    roomUnsubscribeGraceMs = 45_000,
     fetchImpl = globalThis.fetch,
     logger = console,
     now = () => Date.now(),
@@ -36,6 +37,7 @@ export class LiveRoomHub {
     this.maxMapRoomsPerClient = maxMapRoomsPerClient;
     this.maxActiveRoomStreams = maxActiveRoomStreams;
     this.unsubscribeGraceMs = unsubscribeGraceMs;
+    this.roomUnsubscribeGraceMs = roomUnsubscribeGraceMs;
     this.fetchImpl = fetchImpl;
     this.logger = logger;
     this.now = now;
@@ -456,6 +458,40 @@ export class LiveRoomHub {
     }
   }
 
+  #releaseRoomPool(key, pool, {force = false} = {}) {
+    if (pool.graceTimer) {
+      clearTimeout(pool.graceTimer);
+      pool.graceTimer = null;
+    }
+    if (!force && pool.clients.size > 0) return;
+    try {
+      pool.wsUnsubscribe?.();
+    } catch {
+      // ignore
+    }
+    pool.wsUnsubscribe = null;
+    this.roomPools.delete(key);
+  }
+
+  #evictIdleRoomPoolIfNeeded() {
+    while (this.roomPools.size >= this.maxActiveRoomStreams) {
+      let oldestKey = null;
+      let oldestPool = null;
+      let oldestIdleSince = Infinity;
+      for (const [k, p] of this.roomPools.entries()) {
+        if (p.clients.size > 0) continue;
+        const idleAt = p.idleSince ?? 0;
+        if (idleAt < oldestIdleSince) {
+          oldestIdleSince = idleAt;
+          oldestKey = k;
+          oldestPool = p;
+        }
+      }
+      if (!oldestKey || !oldestPool) break;
+      this.#releaseRoomPool(oldestKey, oldestPool, {force: true});
+    }
+  }
+
   subscribeRoom({shard = this.defaultShard, room, onEvent} = {}) {
     if (this.closed) throw makeHttpError(503, 'LiveRoomHub is closed');
     const resolvedShard = shard || this.defaultShard;
@@ -467,11 +503,11 @@ export class LiveRoomHub {
 
     const key = `${resolvedShard}/${room}`;
     let pool = this.roomPools.get(key);
-    if (!pool && this.roomPools.size >= this.maxActiveRoomStreams) {
-      throw makeHttpError(429, `Too many active room streams (max ${this.maxActiveRoomStreams})`);
-    }
-
     if (!pool) {
+      this.#evictIdleRoomPoolIfNeeded();
+      if (this.roomPools.size >= this.maxActiveRoomStreams) {
+        throw makeHttpError(429, `Too many active room streams (max ${this.maxActiveRoomStreams})`);
+      }
       const channel = formatRoomChannel(resolvedShard, room);
       pool = {
         shard: resolvedShard,
@@ -482,6 +518,8 @@ export class LiveRoomHub {
         terrain: null,
         terrainReady: false,
         terrainPromise: null,
+        graceTimer: null,
+        idleSince: null,
         wsUnsubscribe: null,
       };
       this.roomPools.set(key, pool);
@@ -497,6 +535,12 @@ export class LiveRoomHub {
           this.#handleRoomFrame(resolvedShard, room, frame);
         });
       }
+    } else {
+      if (pool.graceTimer) {
+        clearTimeout(pool.graceTimer);
+        pool.graceTimer = null;
+      }
+      pool.idleSince = null;
     }
 
     const client = {
@@ -525,13 +569,19 @@ export class LiveRoomHub {
       client.active = false;
       this.roomClients.delete(client);
       pool.clients.delete(client);
-      if (pool.clients.size === 0) {
-        try {
-          pool.wsUnsubscribe?.();
-        } catch {
-          // ignore
+      if (pool.clients.size === 0 && !pool.graceTimer) {
+        if (this.roomUnsubscribeGraceMs <= 0) {
+          this.#releaseRoomPool(key, pool);
+        } else {
+          pool.idleSince = this.now();
+          pool.graceTimer = setTimeout(() => {
+            pool.graceTimer = null;
+            if (pool.clients.size === 0) {
+              this.#releaseRoomPool(key, pool);
+            }
+          }, this.roomUnsubscribeGraceMs);
+          pool.graceTimer.unref?.();
         }
-        this.roomPools.delete(key);
       }
     };
 
@@ -610,15 +660,23 @@ export class LiveRoomHub {
     for (const pool of this.mapVisualPools.values()) {
       mapVisualClients += pool.clients.size;
     }
+    const activeRooms = [];
+    const warmRooms = [];
+    for (const [key, pool] of this.roomPools.entries()) {
+      if (pool.clients.size > 0) activeRooms.push(key);
+      else warmRooms.push(key);
+    }
     return {
       wsAuthenticated: Boolean(this.wsClient?.authenticated),
       activeMapChannels: this.mapPools.size,
       activeMapVisualChannels: this.mapVisualPools.size,
-      activeRoomChannels: this.roomPools.size,
+      activeRoomChannels: activeRooms.length,
+      warmRoomChannels: warmRooms.length,
       mapClients: this.mapClients.size,
       mapVisualClients,
       roomClients: this.roomClients.size,
-      activeRooms: [...this.roomPools.keys()],
+      activeRooms,
+      warmRooms,
     };
   }
 
@@ -649,6 +707,10 @@ export class LiveRoomHub {
       pool.clients.clear();
     }
     for (const pool of this.roomPools.values()) {
+      if (pool.graceTimer) {
+        clearTimeout(pool.graceTimer);
+        pool.graceTimer = null;
+      }
       try {
         pool.wsUnsubscribe?.();
       } catch {

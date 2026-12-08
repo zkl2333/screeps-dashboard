@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {createHttpServer} from '../src/http-server.js';
 import {DashboardService} from '../src/dashboard-service.js';
 import {SnapshotStore} from '../src/snapshot-store.js';
@@ -262,5 +266,35 @@ test('serves /api/live/map-stream, /api/live/room-stream, /api/live/badge, /api/
     }, {liveRoomHub});
   } finally {
     liveRoomHub.close();
+  }
+});
+
+test('serves /screeps-assets/* with immutable cache + ETag/304 while keeping index.html no-cache', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'screeps-http-static-'));
+  mkdirSync(join(dir, 'screeps-assets'), {recursive: true});
+  writeFileSync(join(dir, 'index.html'), '<!doctype html><html><body>hi</body></html>');
+  writeFileSync(join(dir, 'screeps-assets', 'spawn.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+
+  try {
+    await withServer(async base => {
+      const indexRes = await fetch(`${base}/`);
+      assert.equal(indexRes.status, 200);
+      assert.equal(indexRes.headers.get('cache-control'), 'no-cache');
+
+      const assetRes = await fetch(`${base}/screeps-assets/spawn.svg`);
+      assert.equal(assetRes.status, 200);
+      assert.match(assetRes.headers.get('cache-control') || '', /max-age=86400/);
+      assert.match(assetRes.headers.get('cache-control') || '', /immutable/);
+      const etag = assetRes.headers.get('etag');
+      assert.ok(etag, 'Static screeps asset must include ETag');
+
+      const cachedRes = await fetch(`${base}/screeps-assets/spawn.svg`, {
+        headers: {'If-None-Match': etag},
+      });
+      assert.equal(cachedRes.status, 304);
+      assert.equal(cachedRes.headers.get('etag'), etag);
+    }, {publicDir: pathToFileURL(`${dir}/`)});
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
   }
 });
